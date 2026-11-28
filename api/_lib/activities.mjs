@@ -1,6 +1,7 @@
 import { liveProgress } from './activityProgress.mjs';
 import { fetchAllRows, HttpError } from './access.mjs';
 import { cleanDetails, normalizeText } from './ogdActivities.mjs';
+import { attendanceScanKey } from './secrets.mjs';
 
 // Shared by the Activities routes: date checks, members lookups, attendee
 // matching and the shape the page receives.
@@ -120,6 +121,13 @@ export function toActivity(row) {
     attendeeTable: row.ogd_attendee_table,
     ogdUrl: row.ogd_url,
     publicToken: row.public_token,
+    scanKey: (() => {
+      try {
+        return row.public_token ? attendanceScanKey(row.public_token) : null;
+      } catch {
+        return null;
+      }
+    })(),
     ogdFields: row.ogd_fields ?? {},
     pushStatus: row.push_status,
     pushFailureCode: row.push_failure_code,

@@ -61,3 +61,16 @@ export function verifyToken(token) {
     return null;
   }
 }
+
+// The key in an activity's attendance-scanner link (QR code). Derived from
+// the activity's public_token, so it needs no column of its own, and only
+// someone given the scanner QR (not the members' self check-in link) has it.
+export function attendanceScanKey(publicToken) {
+  return createHmac('sha256', loadKey()).update(`activity-scan:${publicToken}`).digest('base64url').slice(0, 32);
+}
+
+export function isAttendanceScanKey(publicToken, key) {
+  const given = Buffer.from(String(key ?? ''), 'utf8');
+  const expected = Buffer.from(attendanceScanKey(publicToken), 'utf8');
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}

@@ -1,5 +1,5 @@
 <script setup>
-import { CalendarPlus, Check, Copy, CopyPlus, Users, Download, ExternalLink, Pencil, RefreshCw, Send, Trash2, UserPlus, X } from 'lucide-vue-next';
+import { CalendarPlus, Check, Copy, CopyPlus, Users, Download, ExternalLink, Pencil, QrCode, RefreshCw, Send, Trash2, UserPlus, X } from 'lucide-vue-next';
 import { computed, markRaw, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import AppModal from '@/components/AppModal.vue';
 import DataTable from '@/components/DataTable.vue';
@@ -14,6 +14,7 @@ import {
 import { describeProgress } from '@/lib/pushProgress';
 import { isNetworkError, kvGet, kvSet, useOnline } from '@/lib/offline';
 import { enqueue, outbox } from '@/lib/outbox';
+import { qrPng, qrSvg } from '@/lib/qr';
 
 // Each chapter signs in to OGD in its own browser, so only a couple run at once.
 const CONCURRENT_RUNS = 2;
@@ -219,6 +220,40 @@ function attendeeKey(attendee) {
 }
 function attendanceLink(activity) {
   return `${window.location.origin}/activity-attendance?token=${activity.publicToken}`;
+}
+
+// ---------- Attendance scanner QR ----------
+// Each activity's scanner QR opens /attendance-scanner on the phone of the
+// person taking attendance; they then scan members' ID QR codes and each
+// Member ID is added to this activity. The key in the link is signed by the
+// server, so the members' self check-in link cannot open the scanner.
+function scannerLink(activity) {
+  return activity?.scanKey ? `${window.location.origin}/attendance-scanner?token=${activity.publicToken}&key=${encodeURIComponent(activity.scanKey)}` : '';
+}
+const qrActivity = ref(null);
+const qrImage = computed(() => (qrActivity.value ? qrSvg(scannerLink(qrActivity.value)) : ''));
+const isSavingQr = ref(false);
+
+function qrCaption(activity) {
+  const day = activity.startsAt ? new Intl.DateTimeFormat('en-US', { timeZone: TZ, month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(activity.startsAt)) : '';
+  return [activity.name, day].filter(Boolean).join(' · ');
+}
+
+async function downloadScannerQr(activity) {
+  isSavingQr.value = true;
+  try {
+    const blob = await qrPng(scannerLink(activity), `Attendance: ${qrCaption(activity)}`);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `attendance-qr-${String(activity.name).replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || activity.id}.png`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } finally {
+    isSavingQr.value = false;
+  }
 }
 
 function statusOf(activity) {
@@ -561,7 +596,7 @@ function exportAttendees(list = visibleActivities.value) {
   ], rows);
 }
 
-const SOURCE_LABELS = { ogd: 'OGD', oracle: 'Oracle', link: 'Attendance link' };
+const SOURCE_LABELS = { ogd: 'OGD', oracle: 'Oracle', link: 'Attendance link', scan: 'Scanned QR' };
 
 // ---------- New / edit ----------
 
@@ -617,7 +652,7 @@ function openEdit(activity) {
       id: activity.id, areaId: activity.areaId, name: activity.name, activityType: activity.activityType ?? '', areaName: activity.areaName ?? '',
       start: toLocalInput(activity.startsAt), end: toLocalInput(activity.endsAt), teamLeader: activity.teamLeader ?? '',
       teamLeaderMemberId: activity.teamLeaderMemberId ?? '', venue: activity.venue ?? '', description: activity.description ?? '',
-      attendeeIds: activity.attendees.filter((attendee) => attendee.memberId && attendee.source !== 'link').map((attendee) => attendee.memberId),
+      attendeeIds: activity.attendees.filter((attendee) => attendee.memberId && attendee.source !== 'link' && attendee.source !== 'scan').map((attendee) => attendee.memberId),
       ogdFields: { ...(activity.ogdFields ?? {}) },
     },
   });
@@ -950,6 +985,12 @@ onBeforeUnmount(() => {
                 <code class="url">{{ attendanceLink(row) }}</code>
                 <button class="btn btn-sm" @click="copy(attendanceLink(row), `a${row.id}`)"><component :is="copied === `a${row.id}` ? Check : Copy" :size="13" />{{ copied === `a${row.id}` ? 'Copied' : 'Copy' }}</button>
               </div>
+              <div v-if="row.scanKey" class="link-row">
+                <span class="muted tiny label">Attendance scanner</span>
+                <span class="small grow">QR code for the person taking attendance: they scan it, then scan members' ID QR codes.</span>
+                <button class="btn btn-sm btn-primary" @click="qrActivity = row"><QrCode :size="13" />Show QR</button>
+                <button class="btn btn-sm" :disabled="isSavingQr" @click="downloadScannerQr(row)"><Download :size="13" />Download</button>
+              </div>
               <div v-if="row.ogdUrl" class="link-row">
                 <span class="muted tiny label">OGD link</span>
                 <code class="url">{{ row.ogdUrl }}</code>
@@ -1015,6 +1056,23 @@ onBeforeUnmount(() => {
       </DataTable>
     </section>
 
+    <AppModal v-if="qrActivity" title="Attendance Scanner QR" :subtitle="qrCaption(qrActivity)" :width="520" @close="qrActivity = null">
+      <div class="qr-card">
+        <div class="qr" role="img" :aria-label="`Attendance scanner QR code for ${qrActivity.name}`" v-html="qrImage" />
+        <ol class="qr-steps small">
+          <li>The person taking attendance scans this QR code with their phone camera (or opens the link on a computer with a camera).</li>
+          <li>The scanner page opens for this activity. They press <strong>Start Scanning</strong>.</li>
+          <li>They scan each member's ID QR code. The member is added to this activity's attendees; only the Member ID is needed.</li>
+        </ol>
+      </div>
+      <p class="muted tiny">Give this QR code only to the people taking attendance: anyone with it can add members to this activity. Members checking themselves in use the attendance link instead.</p>
+      <template #footer>
+        <button class="btn" @click="copy(scannerLink(qrActivity), 'scan-link')"><component :is="copied === 'scan-link' ? Check : Copy" :size="14" />{{ copied === 'scan-link' ? 'Copied' : 'Copy Link' }}</button>
+        <a class="btn" :href="scannerLink(qrActivity)" target="_blank" rel="noopener"><ExternalLink :size="14" />Open Scanner</a>
+        <button class="btn btn-primary" :disabled="isSavingQr" @click="downloadScannerQr(qrActivity)"><Download :size="14" />Download QR</button>
+      </template>
+    </AppModal>
+
     <AppModal v-if="editor.open" :title="editor.saved ? 'Activity saved' : (editor.form.id ? 'Edit Activity' : (editor.copiedFrom ? 'Duplicate Activity' : 'New Activity'))" :width="720" :locked="editor.saving" @close="editor.open = false">
       <div v-if="savedActivity" class="stack">
         <p><span class="strong">{{ savedActivity.name }}</span> · {{ formatWhen(savedActivity.startsAt) }}</p>
@@ -1022,6 +1080,11 @@ onBeforeUnmount(() => {
           <span class="muted tiny label">Attendance link</span>
           <code class="url">{{ attendanceLink(savedActivity) }}</code>
           <button class="btn btn-sm" @click="copy(attendanceLink(savedActivity), 'saved-a')"><component :is="copied === 'saved-a' ? Check : Copy" :size="13" />{{ copied === 'saved-a' ? 'Copied' : 'Copy' }}</button>
+        </div>
+        <div v-if="savedActivity.scanKey" class="link-row">
+          <span class="muted tiny label">Attendance scanner</span>
+          <span class="small grow">QR code for the person taking attendance.</span>
+          <button class="btn btn-sm" @click="qrActivity = savedActivity"><QrCode :size="13" />Show QR</button>
         </div>
         <div v-if="savedActivity.ogdUrl" class="link-row">
           <span class="muted tiny label">OGD link</span>
@@ -1243,4 +1306,8 @@ onBeforeUnmount(() => {
 .member-option { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 13px; }
 .member-option:last-child { border-bottom: 0; }
 .check { align-items: flex-start; font-size: 14px; }
+.qr-card { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-md, 10px); background: var(--surface-hover); }
+.qr { width: 200px; height: 200px; flex: none; padding: 6px; background: #fff; border-radius: 10px; margin: 0 auto; }
+.qr :deep(svg) { width: 100%; height: 100%; display: block; }
+.qr-steps { flex: 1; min-width: 220px; margin: 0; padding-left: 18px; display: grid; gap: 6px; }
 </style>

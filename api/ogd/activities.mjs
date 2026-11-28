@@ -153,7 +153,7 @@ export const POST = route(async (request) => {
       if (memberIds) {
         const chosen = await resolveAttendees(db, memberIds, 'oracle');
         const chosenKeys = new Set(chosen.map(attendeeKey));
-        const kept = (row.attendees ?? []).filter((attendee) => attendee.source === 'link' && !chosenKeys.has(attendeeKey(attendee)));
+        const kept = (row.attendees ?? []).filter((attendee) => (attendee.source === 'link' || attendee.source === 'scan') && !chosenKeys.has(attendeeKey(attendee)));
         update.attendees = [...chosen, ...kept];
       }
       const { data, error } = await db.from('activities').update(update).eq('id', row.id).select(ACTIVITY_COLUMNS).single();
