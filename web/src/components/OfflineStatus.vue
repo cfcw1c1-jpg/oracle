@@ -60,9 +60,9 @@ function differences(item) {
       </div>
       <p class="muted small">Saved {{ when(item.createdAt) }}</p>
       <p v-if="item.detail" class="small detail">{{ item.detail }}</p>
-      <table v-if="differences(item).length" class="diff">
+      <table v-if="differences(item).length" class="diff mcards">
         <thead><tr><th>Field</th><th>Yours</th><th>Now in Oracle</th></tr></thead>
-        <tbody><tr v-for="row in differences(item)" :key="row.field"><td>{{ row.field }}</td><td>{{ row.mine }}</td><td>{{ row.theirs }}</td></tr></tbody>
+        <tbody><tr v-for="row in differences(item)" :key="row.field"><td class="mc-title">{{ row.field }}</td><td data-label="Yours" class="mine"><span class="mc-v">{{ row.mine }}</span></td><td data-label="Now in Oracle"><span class="mc-v">{{ row.theirs }}</span></td></tr></tbody>
       </table>
       <div v-if="item.status !== 'pending'" class="row row-wrap actions">
         <button v-if="item.status === 'conflict'" class="btn btn-sm btn-primary" :disabled="!online" @click="retry(item.id, { force: true })">Keep Mine</button>
@@ -93,5 +93,11 @@ function differences(item) {
 .diff { width: 100%; margin-top: 6px; border-collapse: collapse; font-size: 12px; }
 .diff th, .diff td { padding: 4px 6px; border: 1px solid var(--line); text-align: left; }
 .diff th { background: var(--surface-hover); }
+@media (max-width: 767.98px) {
+  .diff { margin-top: 8px; }
+  .diff tbody tr { --accent: var(--warning, #f59e0b); }
+  .diff td.mc-title { font-size: 14px; }
+  .diff td.mine .mc-v { font-weight: 600; }
+}
 .actions { margin-top: 6px; }
 </style>
