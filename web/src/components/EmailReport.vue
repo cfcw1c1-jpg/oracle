@@ -1,6 +1,7 @@
 <script setup>
 // Every export (CSV, Excel, text, image) first asks: Download here, or Email.
-// Emails are sent from the person's own Gmail saved on OGD Accounts.
+// Emails go out from Oracle Portal (replies to the sender), or else from the
+// person's own Gmail saved on OGD Accounts.
 import { Download, FileText, Mail, Send, X } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import AppModal from '@/components/AppModal.vue';
@@ -12,7 +13,7 @@ const RECENT_KEY = 'oracle-report-recipients';
 
 const choice = ref(null);
 const composing = ref(null);
-const senders = ref({ status: 'idle', list: [], maxBytes: 3 * 1024 * 1024, error: '' });
+const senders = ref({ status: 'idle', mode: 'gmail', list: [], replyTo: null, maxBytes: 3 * 1024 * 1024, error: '' });
 const form = reactive({ from: '', to: '', cc: '', subject: '', message: '', error: '', sending: false });
 const sent = ref('');
 let hideTimer;
@@ -61,7 +62,7 @@ async function openCompose(file = choice.value) {
   senders.value = { ...senders.value, status: 'loading', error: '' };
   try {
     const result = await fetchEmailSenders();
-    senders.value = { status: 'ready', list: result.senders, maxBytes: result.maxBytes || senders.value.maxBytes, error: '' };
+    senders.value = { status: 'ready', mode: result.mode || 'gmail', list: result.senders || [], replyTo: result.replyTo || null, maxBytes: result.maxBytes || senders.value.maxBytes, error: '' };
     form.from = result.senders[0] ?? '';
   } catch (error) {
     senders.value = { ...senders.value, status: 'error', error: error.message };
@@ -125,7 +126,7 @@ async function send() {
       </button>
       <button class="choice" @click="openCompose()">
         <span class="choice-icon mail"><Mail :size="20" /></span>
-        <span class="choice-text"><strong>Email</strong><span class="muted small">Send it as an attachment from your Gmail.</span></span>
+        <span class="choice-text"><strong>Email</strong><span class="muted small">Send it to anyone as an attachment.</span></span>
       </button>
     </div>
     <p class="muted tiny file-note"><FileText :size="12" />The same file either way.</p>
@@ -136,7 +137,7 @@ async function send() {
     <div v-else-if="senders.status === 'error'" class="stack">
       <p class="small text-danger">{{ senders.error }}</p>
     </div>
-    <div v-else-if="!senders.list.length" class="stack">
+    <div v-else-if="senders.mode !== 'oracle' && !senders.list.length" class="stack">
       <p class="small">Reports are sent from your own Gmail: the one you save on <b>OGD Accounts</b> with its App Password (also used for the Members Portal OTP). You have not saved one yet.</p>
       <p v-if="!canView('ogdAccounts')" class="muted small">Your role cannot open OGD Accounts. Ask an admin for access, or download the file and send it yourself.</p>
       <div class="row actions">
@@ -148,6 +149,7 @@ async function send() {
       <label v-if="senders.list.length > 1" class="field"><span class="field-label">From</span>
         <select v-model="form.from" class="select"><option v-for="address in senders.list" :key="address">{{ address }}</option></select>
       </label>
+      <p v-else-if="senders.mode === 'oracle'" class="muted small">From: <b>Oracle Portal</b> (noreply@mail.defyne.solutions){{ senders.replyTo ? ` · replies go to ${senders.replyTo}` : '' }}</p>
       <p v-else class="muted small">From: <b>{{ form.from }}</b></p>
       <label class="field"><span class="field-label">To</span><input v-model="form.to" class="input" type="text" inputmode="email" placeholder="name@example.com, another@example.com" autocapitalize="none" spellcheck="false" /></label>
       <div v-if="recent.length" class="row row-wrap recent">
