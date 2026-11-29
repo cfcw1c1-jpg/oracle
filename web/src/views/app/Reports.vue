@@ -2,7 +2,6 @@
 import { Download, RefreshCw } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import DataTable from '@/components/DataTable.vue';
-import OneOnOneReport from '@/components/OneOnOneReport.vue';
 import LoadingBlock from '@/components/LoadingBlock.vue';
 import PageHead from '@/components/PageHead.vue';
 import SearchInput from '@/components/SearchInput.vue';
@@ -25,9 +24,6 @@ function manilaMonth() {
 
 const month = ref(manilaMonth());
 const kind = ref('birthday');
-// Which report: OGD celebrants, or the Leaders' 1-on-1 summary.
-const view = ref(sessionStorage.getItem('oracle-reports-view') === 'one-on-one' ? 'one-on-one' : 'celebrants');
-watch(view, (next) => sessionStorage.setItem('oracle-reports-view', next));
 const chapters = ref([]);
 const loadState = reactive({ status: 'loading', message: '' });
 const chapterSearch = ref('');
@@ -167,20 +163,12 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
-    <PageHead title="Reports" :subtitle="view === 'celebrants' ? 'Birthday and wedding anniversary celebrants, generated from OGD for the month you choose.' : 'Leaders conducting 1-on-1s, from OGD\'s Leaders conducting 1 to 1 Summary Report for the year you choose.'">
-      <button v-if="view === 'celebrants' && loadState.status === 'success'" class="btn btn-primary" :disabled="!readyCount || isBusy" @click="generateAll">
+    <PageHead title="Reports" subtitle="Birthday and wedding anniversary celebrants, generated from OGD for the month you choose.">
+      <button v-if="loadState.status === 'success'" class="btn btn-primary" :disabled="!readyCount || isBusy" @click="generateAll">
         <RefreshCw :size="14" />{{ isRunningAll ? 'Generating…' : 'Generate All Chapters' }}
       </button>
     </PageHead>
 
-    <div class="tabs report-tabs" role="tablist" aria-label="Report">
-      <button class="tab" role="tab" :aria-selected="view === 'celebrants'" :class="{ active: view === 'celebrants' }" @click="view = 'celebrants'">Celebrants</button>
-      <button class="tab" role="tab" :aria-selected="view === 'one-on-one'" :class="{ active: view === 'one-on-one' }" @click="view = 'one-on-one'">Leaders' 1-on-1 Summary</button>
-    </div>
-
-    <OneOnOneReport v-if="view === 'one-on-one'" />
-
-    <template v-else>
     <div class="controls">
       <label class="field month">
         <span class="field-label">Month</span>
@@ -238,12 +226,10 @@ onBeforeUnmount(() => {
         <template #cell-Chapter="{ value }"><span class="strong">{{ value }}</span></template>
       </DataTable>
     </section>
-    </template>
   </div>
 </template>
 
 <style scoped>
-.report-tabs { align-self: flex-start; }
 .controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 20px; }
 .month { width: 200px; max-width: 100%; }
 .filters { flex: 1 1 260px; margin: 0; padding-bottom: 4px; }
