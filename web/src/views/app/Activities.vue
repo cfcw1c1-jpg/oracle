@@ -955,7 +955,7 @@ onBeforeUnmount(() => {
         </select>
       </div>
       <DataTable
-        :columns="activityColumns" :rows="visibleActivities" row-key="id" clickable :expanded-key="expandedId"
+        :columns="activityColumns" :rows="visibleActivities" row-key="id" clickable :expanded-key="expandedId" :row-tone="(row) => statusOf(row).tone || 'info'"
         :initial-sort="{ key: 'startsAt', ascending: false }"
         :empty-text="activities.length ? 'No activities match your filters.' : 'No activities in this range yet. Sync from OGD, or create one.'"
         @row-click="(row) => (expandedId = expandedId === row.id ? null : row.id)"

@@ -4,7 +4,11 @@ import { computed, ref, watch } from 'vue';
 
 // columns: [{ key, label, value?(row), sortable?, action?, width?, align? }]
 // Every column sorts except action columns. A slot named cell-<key> overrides
-// how a cell renders; on phones each row becomes a labelled stack.
+// how a cell renders. On phones each row becomes a card: a coloured accent
+// bar, the first column as its title, every other column as a small label
+// above its value, and labelled action columns as a button row along the
+// bottom. rowTone(row) may colour the bar by meaning ('success', 'warning',
+// 'danger', 'info'); otherwise the bars take turns through a few colours.
 const props = defineProps({
   columns: { type: Array, required: true },
   rows: { type: Array, required: true },
@@ -14,6 +18,7 @@ const props = defineProps({
   selectedKey: { type: [String, Number], default: null },
   expandedKey: { type: [String, Number], default: null },
   clickable: Boolean,
+  rowTone: { type: Function, default: null },
 });
 const emit = defineEmits(['row-click']);
 
@@ -26,6 +31,21 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'bas
 
 function valueOf(column, row) {
   return column.value ? column.value(row) : row[column.key];
+}
+
+// The card's title on phones: the first column that is not a control.
+const titleKey = computed(() => props.columns.find((column) => !column.action)?.key ?? null);
+const CYCLE = ['violet', 'green', 'amber', 'red'];
+function toneOf(row, index) {
+  const tone = props.rowTone?.(row);
+  return tone ? `dt-tone-${tone}` : `dt-tone-${CYCLE[index % CYCLE.length]}`;
+}
+function cellClass(column) {
+  return {
+    'td-action': column.action,
+    'td-corner': column.action && !column.label,
+    'dt-title': column.key === titleKey.value,
+  };
 }
 
 function keyOf(row) {
@@ -96,12 +116,12 @@ defineExpose({ sortedRows });
           </tr>
         </thead>
         <tbody>
-          <template v-for="row in pageRows" :key="keyOf(row)">
+          <template v-for="(row, index) in pageRows" :key="keyOf(row)">
             <tr
-              :class="{ clickable, selected: selectedKey !== null && keyOf(row) === selectedKey }"
+              :class="[toneOf(row, index), { clickable, selected: selectedKey !== null && keyOf(row) === selectedKey }]"
               @click="clickable && emit('row-click', row)"
             >
-              <td v-for="column in columns" :key="column.key" :data-label="column.label" :class="{ 'td-action': column.action }" :style="{ textAlign: column.align }">
+              <td v-for="column in columns" :key="column.key" :data-label="column.label" :class="cellClass(column)" :style="{ textAlign: column.align }">
                 <div class="td-val"><slot :name="`cell-${column.key}`" :row="row" :value="valueOf(column, row)">{{ valueOf(column, row) ?? '—' }}</slot></div>
               </td>
             </tr>
@@ -161,30 +181,72 @@ tr.expanded td { background: var(--surface-hover); }
 .chip.on { background: var(--primary); color: var(--primary-ink); }
 
 @media (max-width: 767.98px) {
+  /* ---------- Phones: each row is a card ---------- */
+  .dt-scroll { overflow: visible; padding: 12px; background: var(--surface-soft); }
   thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  table, tbody, tr, td { display: block; width: 100%; }
-  tr { padding: 10px 14px; border-bottom: 1px solid var(--line); }
-  tbody tr:last-child { border-bottom: 0; }
-  td { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; padding: 4px 0; border: 0; text-align: right !important; }
-  td::before { content: attr(data-label); color: var(--muted); font-size: 12px; text-align: left; flex: none; max-width: 45%; }
-  td.td-action::before { content: none; }
-  tr.expanded td::before { content: none; }
-  tr.expanded td { display: block; text-align: left !important; }
-  td.td-action { padding-top: 8px; }
+  table, tbody { display: block; width: 100%; }
 
-  /* Every value sits on the card's right edge, whatever the page puts in the cell:
-     multi-line stacks, pills, avatar + name rows. */
-  .td-val { display: block; min-width: 0; margin-left: auto; text-align: right; overflow-wrap: anywhere; }
-  .td-val:empty::after { content: '—'; }
-  .td-val > :deep(*) { min-width: 0 !important; margin-left: auto; text-align: right; }
-  .td-val :deep(.row) { justify-content: flex-end; }
+  tbody tr:not(.expanded) {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(128px, 100%), 1fr));
+    gap: 12px 16px;
+    margin: 0 0 12px;
+    padding: 14px 16px 14px 20px;
+    background: var(--surface);
+    border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 18px rgba(15, 23, 42, 0.06);
+    overflow: hidden;
+  }
+  tbody tr:not(.expanded)::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--tone, var(--accent)); }
+  tbody tr:last-child { margin-bottom: 0; }
+  tbody tr:hover td, tr.clickable:hover td { background: none; }
+  tr.clickable:active { transform: scale(0.995); }
+  tr.selected { box-shadow: 0 0 0 2px var(--tone, var(--accent)), 0 6px 18px rgba(15, 23, 42, 0.08) !important; }
+
+  .dt-tone-violet { --tone: #a855f7; }
+  .dt-tone-green { --tone: #22c55e; }
+  .dt-tone-amber { --tone: #f59e0b; }
+  .dt-tone-red { --tone: #ef4444; }
+  .dt-tone-success { --tone: var(--success); }
+  .dt-tone-warning { --tone: #f59e0b; }
+  .dt-tone-danger { --tone: var(--danger); }
+  .dt-tone-info { --tone: var(--info); }
+  .dt-tone-neutral { --tone: #94a3b8; }
+
+  /* A field: small uppercase label above its value. */
+  td { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 0; border: 0; background: none !important; text-align: left !important; color: var(--ink-2); font-size: 13.5px; }
+  td::before { content: attr(data-label); color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.3; }
+  .td-val { display: block; min-width: 0; overflow-wrap: anywhere; }
+  .td-val:empty::after { content: '—'; color: var(--muted); }
+  .td-val :deep(.row) { flex-wrap: wrap; }
   .td-val :deep(.grow) { min-width: 0; }
 
-  /* Unlabelled controls (tick boxes, expand arrows) keep to the left. */
-  td.td-action[data-label=""] .td-val { margin-left: 0; text-align: left; }
-  /* Labelled actions span the card; text buttons share the width evenly. */
-  td.td-action:not([data-label=""]) .td-val { width: 100%; }
-  td.td-action:not([data-label=""]) .td-val :deep(.row) { width: 100%; }
-  td.td-action:not([data-label=""]) .td-val :deep(.btn) { flex: 1 1 0; justify-content: center; }
+  /* The title: the first column, large, across the card. */
+  td.dt-title { grid-column: 1 / -1; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  td.dt-title::before { content: none; }
+  td.dt-title .td-val { color: var(--ink); font-size: 16px; font-weight: 600; line-height: 1.3; }
+  td.dt-title .td-val :deep(.muted), td.dt-title .td-val :deep(.tiny), td.dt-title .td-val :deep(.small) { font-size: 12.5px; font-weight: 400; color: var(--muted); }
+
+  /* Unlabelled controls (tick boxes, expand arrows) sit in the top-right corner. */
+  td.td-corner { position: absolute; top: 10px; right: 10px; width: auto; z-index: 1; }
+  td.td-corner::before { content: none; }
+  tr:has(td.td-corner) td.dt-title { padding-right: 40px; }
+
+  /* Labelled actions: a button row along the bottom; buttons wrap, never overlap. */
+  td.td-action:not(.td-corner) { grid-column: 1 / -1; padding-top: 12px; border-top: 1px dashed var(--line); white-space: normal; }
+  td.td-action:not(.td-corner)::before { content: none; }
+  td.td-action:not(.td-corner) .td-val { width: 100%; }
+  td.td-action:not(.td-corner) .td-val > :deep(*) { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+  td.td-action:not(.td-corner) .td-val :deep(.btn) { flex: 1 1 calc(50% - 8px); min-width: 0; min-height: 40px; justify-content: center; white-space: normal; text-align: center; line-height: 1.2; }
+  td.td-action:not(.td-corner) .td-val :deep(.link-btn) { min-height: 36px; }
+
+  /* The open details of a row: a softer card joined to the one above. */
+  tr.expanded { display: block; margin: -8px 0 12px; padding: 14px 16px; background: var(--surface); border-radius: 0 0 14px 14px; border-top: 1px dashed var(--line); box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06); }
+  tr.expanded td { display: block; padding: 0; }
+  tr.expanded td::before { content: none; }
+
+  .dt-foot { justify-content: center; }
+  .dt-foot > .row { justify-content: center; }
 }
 </style>
