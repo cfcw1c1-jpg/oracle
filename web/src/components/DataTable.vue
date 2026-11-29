@@ -5,8 +5,8 @@ import { computed, ref, watch } from 'vue';
 // columns: [{ key, label, value?(row), sortable?, action?, width?, align? }]
 // Every column sorts except action columns. A slot named cell-<key> overrides
 // how a cell renders. On phones each row becomes a card: a coloured accent
-// bar, the first column as its title, every other column as a small label
-// above its value, and labelled action columns as a button row along the
+// bar, the first column as its title, every other column on its own line
+// as "Label : value", and labelled action columns as a button row along the
 // bottom. rowTone(row) may colour the bar by meaning ('success', 'warning',
 // 'danger', 'info'); otherwise the bars take turns through a few colours.
 const props = defineProps({
@@ -189,8 +189,8 @@ tr.expanded td { background: var(--surface-hover); }
   tbody tr:not(.expanded) {
     position: relative;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(128px, 100%), 1fr));
-    gap: 12px 16px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
     margin: 0 0 12px;
     padding: 14px 16px 14px 20px;
     background: var(--surface);
@@ -214,27 +214,33 @@ tr.expanded td { background: var(--surface-hover); }
   .dt-tone-info { --tone: var(--info); }
   .dt-tone-neutral { --tone: #94a3b8; }
 
-  /* A field: small uppercase label above its value. */
-  td { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 0; border: 0; background: none !important; text-align: left !important; color: var(--ink-2); font-size: 13.5px; }
-  td::before { content: attr(data-label); color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.3; }
+  /* A field: one line each, "Label : value"; long values wrap under themselves. */
+  td { display: grid; grid-template-columns: minmax(84px, 34%) auto minmax(0, 1fr); column-gap: 8px; align-items: baseline; min-width: 0; padding: 0; border: 0; background: none !important; text-align: left !important; color: var(--ink-2); font-size: 13.5px; line-height: 1.4; }
+  td::before { content: attr(data-label); grid-column: 1; color: var(--muted); font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
+  td::after { content: ':'; grid-column: 2; grid-row: 1; color: var(--muted); font-weight: 600; }
+  td > .td-val { grid-column: 3; grid-row: 1; }
+  td[data-label=""]::before, td[data-label=""]::after, td:not([data-label])::before, td:not([data-label])::after { content: none; }
+  td[data-label=""] > .td-val, td:not([data-label]) > .td-val { grid-column: 1 / -1; }
+  td.dt-title::after, td.td-corner::after, td.td-action::after, tr.expanded td::after { content: none; }
+  td.dt-title > .td-val, td.td-action > .td-val, tr.expanded td > .td-val { grid-column: auto; grid-row: auto; }
   .td-val { display: block; min-width: 0; overflow-wrap: anywhere; }
   .td-val:empty::after { content: '—'; color: var(--muted); }
   .td-val :deep(.row) { flex-wrap: wrap; }
   .td-val :deep(.grow) { min-width: 0; }
 
   /* The title: the first column, large, across the card. */
-  td.dt-title { grid-column: 1 / -1; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  td.dt-title { display: block; grid-column: 1 / -1; margin-bottom: 2px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
   td.dt-title::before { content: none; }
   td.dt-title .td-val { color: var(--ink); font-size: 16px; font-weight: 600; line-height: 1.3; }
   td.dt-title .td-val :deep(.muted), td.dt-title .td-val :deep(.tiny), td.dt-title .td-val :deep(.small) { font-size: 12.5px; font-weight: 400; color: var(--muted); }
 
   /* Unlabelled controls (tick boxes, expand arrows) sit in the top-right corner. */
-  td.td-corner { position: absolute; top: 10px; right: 10px; width: auto; z-index: 1; }
+  td.td-corner { display: block; position: absolute; top: 10px; right: 10px; width: auto; z-index: 1; }
   td.td-corner::before { content: none; }
   tr:has(td.td-corner) td.dt-title { padding-right: 40px; }
 
   /* Labelled actions: a button row along the bottom; buttons wrap, never overlap. */
-  td.td-action:not(.td-corner) { grid-column: 1 / -1; padding-top: 12px; border-top: 1px dashed var(--line); white-space: normal; }
+  td.td-action:not(.td-corner) { display: block; grid-column: 1 / -1; margin-top: 4px; padding-top: 12px; border-top: 1px dashed var(--line); white-space: normal; }
   td.td-action:not(.td-corner)::before { content: none; }
   td.td-action:not(.td-corner) .td-val { width: 100%; }
   td.td-action:not(.td-corner) .td-val > :deep(*) { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
