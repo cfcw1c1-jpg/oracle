@@ -1,5 +1,5 @@
 <script setup>
-import { Archive, ChevronLeft, ChevronRight, CloudOff, Download, Eye, File, FileImage, FileSpreadsheet, FileText, Film, Folder, FolderOpen, FolderPlus, HardDriveDownload, Music, QrCode, Paperclip, Pencil, Plus, Presentation, Trash2, UploadCloud } from 'lucide-vue-next';
+import { Archive, Check, ChevronLeft, ChevronRight, CloudOff, Download, Eye, File, FileImage, FileSpreadsheet, FileText, Film, Folder, FolderOpen, FolderPlus, HardDriveDownload, Link2, Music, QrCode, Paperclip, Pencil, Plus, Presentation, Trash2, UploadCloud } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppModal from '@/components/AppModal.vue';
 import ImageViewer from '@/components/ImageViewer.vue';
@@ -450,6 +450,35 @@ async function materialsApi(payload) {
   return body;
 }
 
+// Share Link: a link anyone can use to view and download the file, no sign-in
+// needed (7 days). On phones it opens the share sheet; otherwise it is copied.
+const linkingId = ref(null);
+const linkedId = ref(null);
+async function shareFileLink(file) {
+  linkingId.value = file.id;
+  try {
+    const { token, expiresAt } = await materialsApi({ action: 'file-link', materialId: file.id });
+    const url = `${window.location.origin}/shared-materials?token=${token}`;
+    const until = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(expiresAt));
+    if (navigator.share && window.matchMedia('(pointer: coarse)').matches) {
+      try {
+        await navigator.share({ title: file.file_name, text: `Download ${file.file_name} (link works until ${until}):`, url });
+        return;
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+      }
+    }
+    await navigator.clipboard.writeText(url);
+    linkedId.value = file.id;
+    setTimeout(() => { if (linkedId.value === file.id) linkedId.value = null; }, 2500);
+    uploadNotice.value = { text: `Download link for "${file.file_name}" copied. Anyone with it can download the file until ${until}.`, tone: 'success' };
+  } catch (error) {
+    showAlert('Could Not Make a Link', isNetworkError(error) ? 'Making a link needs internet.' : error.message);
+  } finally {
+    linkingId.value = null;
+  }
+}
+
 // Removes stored files and their rows: R2 ones through the server, Supabase
 // ones directly. rows: [{ id, storage_path, storage_provider }].
 async function removeStoredFiles(rows) {
@@ -853,9 +882,9 @@ onBeforeUnmount(() => {
           <span v-else class="twisty-space" />
           <span class="icon-chip"><component :is="folder.id === selectedId ? FolderOpen : Folder" :size="16" /></span>
           <span class="grow">
-            <span v-if="path" class="muted small block clamp">{{ path }} /</span>
-            <span class="strong block clamp">{{ folder.name }}</span>
-            <span v-if="folder.description" class="muted small block two-line">{{ folder.description }}</span>
+            <span v-if="path" class="muted small block wrap">{{ path }} /</span>
+            <span class="strong block wrap">{{ folder.name }}</span>
+            <span v-if="folder.description" class="muted small block wrap">{{ folder.description }}</span>
           </span>
           <button v-if="canEdit" class="row-add" :aria-label="`New folder inside ${folder.name}`" title="New subfolder" @click.stop="newFolder(folder.id)"><FolderPlus :size="14" /></button>
           <HardDriveDownload v-if="isFolderSaved(folder.id)" class="saved-mark" :size="13" aria-label="Saved on this device" />
@@ -880,7 +909,7 @@ onBeforeUnmount(() => {
         <div v-if="uploadProgress" class="upload-panel" role="status" aria-live="polite">
           <div class="upload-line">
             <UploadCloud :size="16" />
-            <span class="grow clamp"><strong>{{ uploadProgress.stage }}</strong> {{ uploadProgress.name }} <span class="muted">· {{ formatBytes(uploadProgress.size) }} · to "{{ uploadProgress.folderName }}"</span></span>
+            <span class="grow wrap"><strong>{{ uploadProgress.stage }}</strong> {{ uploadProgress.name }} <span class="muted">· {{ formatBytes(uploadProgress.size) }} · to "{{ uploadProgress.folderName }}"</span></span>
             <span class="muted small nowrap">{{ Math.min(uploadProgress.done + 1, uploadProgress.total) }} of {{ uploadProgress.total }}</span>
           </div>
           <div class="upload-bar"><span :class="{ busy: uploadProgress.stage !== 'Uploading' }" :style="{ width: `${uploadProgress.stage === 'Uploading' ? uploadProgress.percent : 100}%` }" /></div>
@@ -920,8 +949,8 @@ onBeforeUnmount(() => {
           <div v-for="child in subfolders" :key="child.id" class="folder" role="button" tabindex="0" @click="selectedId = child.id" @keydown.enter.prevent="selectedId = child.id">
             <span class="icon-chip"><Folder :size="16" /></span>
             <span class="grow">
-              <span class="strong block clamp">{{ child.name }}</span>
-              <span v-if="child.description" class="muted small block two-line">{{ child.description }}</span>
+              <span class="strong block wrap">{{ child.name }}</span>
+              <span v-if="child.description" class="muted small block wrap">{{ child.description }}</span>
             </span>
             <span class="muted small">{{ child.fileCount }} file{{ child.fileCount === 1 ? '' : 's' }}</span>
             <button v-if="canEdit" class="link-btn danger" @click.stop="deleteFolder(child)"><Trash2 :size="13" />Delete</button>
@@ -945,15 +974,16 @@ onBeforeUnmount(() => {
             </button>
             <span v-else class="icon-chip"><component :is="fileKind(file).icon" :size="16" /></span>
             <div class="grow">
-              <p class="strong two-line">{{ file.file_name }}</p>
-              <p class="muted small clamp">{{ fileMeta(file) }}<template v-if="canEdit && file.storage_provider !== 'r2'"> · in Supabase Storage</template></p>
+              <p class="strong wrap file-name">{{ file.file_name }}</p>
+              <p class="muted small wrap">{{ fileMeta(file) }}<template v-if="canEdit && file.storage_provider !== 'r2'"> · in Supabase Storage</template></p>
             </div>
             <span v-if="file.size_bytes != null" class="size-chip" :title="`${file.size_bytes.toLocaleString()} bytes`">{{ formatBytes(file.size_bytes) }}</span>
             <span v-if="busyFileId === file.id" class="spinner sm" />
             <div v-else class="row file-actions">
               <button class="link-btn" @click="openFile(file, false)"><Eye :size="13" />Open</button>
               <button class="link-btn" @click="openFile(file, true)"><Download :size="13" />Download</button>
-              <button v-if="canEdit" class="link-btn" @click="shareTarget = { type: 'file', id: file.id, name: file.file_name }"><QrCode :size="13" />Share</button>
+              <button v-if="online" class="link-btn" :disabled="linkingId === file.id" :title="'Get a link anyone can use to download this file (7 days)'" @click="shareFileLink(file)"><component :is="linkedId === file.id ? Check : Link2" :size="13" />{{ linkingId === file.id ? 'Making link…' : linkedId === file.id ? 'Link copied' : 'Share Link' }}</button>
+              <button v-if="canEdit" class="link-btn" @click="shareTarget = { type: 'file', id: file.id, name: file.file_name }"><QrCode :size="13" />QR & Links</button>
               <button v-if="canEdit" class="link-btn danger" @click="deleteFile(file)"><Trash2 :size="13" />Delete</button>
             </div>
           </div>
@@ -999,8 +1029,14 @@ onBeforeUnmount(() => {
 .folder.on { background: var(--accent-soft); }
 .block { display: block; }
 .two-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.file { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
-.file-actions { gap: 14px; }
+/* Names and descriptions always show in full, wrapping as needed. */
+.wrap { white-space: normal; overflow-wrap: anywhere; word-break: normal; line-height: 1.4; }
+.folder .grow, .file .grow { min-width: 0; }
+.file { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); font-size: 13px; }
+.file:not(:has(.file-check)) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.file-name { font-size: 14px; color: var(--ink); }
+.file-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 16px; padding-left: 0; }
+.file > .spinner { grid-column: 1 / -1; }
 .size-chip { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--surface-hover); border: 1px solid var(--line); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .placeholder { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 60px 20px; color: var(--muted); font-size: 13px; }
 .head-text { min-width: 180px; }

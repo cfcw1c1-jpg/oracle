@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { createAdminClient, HttpError, route } from './_lib/access.mjs';
 import { shareInfo, shareLink } from './_lib/materialShare.mjs';
@@ -40,6 +41,7 @@ async function callerClient(request) {
   });
   const { data, error } = await db.auth.getUser(token);
   if (error || !data?.user) throw new HttpError(401, 'Please sign in again.');
+  db.userId = data.user.id;
   return db;
 }
 
@@ -177,7 +179,36 @@ async function moveToR2(db, storage) {
   return { moved, failed, remaining: count ?? 0 };
 }
 
-const ACTIONS = { 'upload-url': uploadUrl, 'download-url': downloadUrl, delete: deleteFiles, discard, 'move-to-r2': moveToR2 };
+// A link anyone can use to view and download one file without signing in
+// (/shared-materials), for everyone who can open Materials, not only Admins
+// (who also get the full Share window with QR codes and time limits). Reuses
+// a link that still has at least a day left, else makes one for 7 days.
+const FILE_LINK_DAYS = 7;
+async function fileLink(db, _storage, body) {
+  await requireViewer(db);
+  const materialId = String(body.materialId || '');
+  // Read as the caller, so a file they cannot see cannot be shared.
+  const { data: material, error } = await db.from('materials').select('id, file_name').eq('id', materialId).maybeSingle();
+  if (error) throw error;
+  if (!material) throw new HttpError(404, 'That file no longer exists.');
+
+  const service = createAdminClient();
+  const dayFromNow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const { data: existing, error: findError } = await service.from('material_shares')
+    .select('token, expires_at').eq('material_id', material.id).is('revoked_at', null).gt('expires_at', dayFromNow)
+    .order('expires_at', { ascending: false }).limit(1);
+  if (findError) throw findError;
+  if (existing?.length) return { token: existing[0].token, expiresAt: existing[0].expires_at, fileName: material.file_name };
+
+  const token = randomBytes(24).toString('base64url');
+  const expiresAt = new Date(Date.now() + FILE_LINK_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const { error: insertError } = await service.from('material_shares')
+    .insert({ token, material_id: material.id, expires_at: expiresAt, created_by: db.userId });
+  if (insertError) throw insertError;
+  return { token, expiresAt, fileName: material.file_name };
+}
+
+const ACTIONS = { 'file-link': fileLink, 'upload-url': uploadUrl, 'download-url': downloadUrl, delete: deleteFiles, discard, 'move-to-r2': moveToR2 };
 
 const handle = route(async (request, body) => {
   const action = ACTIONS[body.action];

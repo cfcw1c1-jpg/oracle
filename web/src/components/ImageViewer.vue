@@ -222,7 +222,7 @@ onBeforeUnmount(() => {
 .iv { position: fixed; inset: 0; z-index: 1000; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: rgba(8, 10, 16, 0.94); color: #fff; outline: none; }
 .iv-top { display: flex; align-items: center; gap: 16px; padding: 12px 16px; background: linear-gradient(rgba(0, 0, 0, 0.55), transparent); }
 .iv-title { min-width: 0; flex: 1; display: grid; gap: 2px; }
-.iv-name { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.iv-name { font-size: 14px; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
 .iv-meta { font-size: 12px; color: rgba(255, 255, 255, 0.65); }
 .iv-tools { display: flex; align-items: center; gap: 4px; }
 .iv-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 38px; height: 38px; padding: 0 8px; border: 0; border-radius: 10px; background: rgba(255, 255, 255, 0.08); color: #fff; cursor: pointer; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
