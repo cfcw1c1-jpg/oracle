@@ -94,8 +94,16 @@ const periodLabel = computed(() => {
 });
 const allMonthHeaders = computed(() => headers.value.filter((header) => /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\s*\d{4}$/i.test(header.trim())));
 const monthHeaders = computed(() => allMonthHeaders.value.filter((header) => pickedMonths.value.has(monthKeyOf(header))));
-// The columns shown: OGD's, minus months not picked.
-const shownHeaders = computed(() => headers.value.filter((header) => !allMonthHeaders.value.includes(header) || monthHeaders.value.includes(header)));
+// The columns shown: OGD's, with LAST and FIRST joined into one Name column,
+// without GT, MC and AREA, and without months not picked.
+const NAME = 'NAME';
+const isLast = (header) => /^last/i.test(header.trim());
+const isFirst = (header) => /^first/i.test(header.trim());
+const HIDDEN = /^(gt|mc|area)$/i;
+const shownHeaders = computed(() => headers.value
+  .filter((header) => !isFirst(header) && !HIDDEN.test(header.trim()))
+  .filter((header) => !allMonthHeaders.value.includes(header) || monthHeaders.value.includes(header))
+  .map((header) => (isLast(header) ? NAME : header)));
 const toNumber = (value) => {
   const number = Number(String(value ?? '').replace(/[^\d.-]/g, ''));
   return String(value ?? '').trim() !== '' && Number.isFinite(number) ? number : null;
@@ -108,8 +116,10 @@ const leaders = computed(() => chapters.value.flatMap((row) => {
     const record = { rowId: `${row.areaId}-${index}`, Chapter: row.chapter, Sector: row.sector };
     report.headers.forEach((header, column) => { record[header] = cells[column] ?? ''; });
     // OGD numbers its rows in the LAST column ("1. ABARRO").
-    const lastHeader = report.headers.find((header) => /^last/i.test(header.trim()));
+    const lastHeader = report.headers.find(isLast);
     if (lastHeader) record[lastHeader] = String(record[lastHeader]).replace(/^\s*\d+\s*[.)]\s*/, '');
+    const firstHeader = report.headers.find(isFirst);
+    record[NAME] = [firstHeader ? record[firstHeader] : '', lastHeader ? record[lastHeader] : ''].map((part) => String(part ?? '').trim()).filter(Boolean).join(' ');
     record._order = index;
     // When OGD gives no Actual column, it is the sum of the months.
     // Whole year: OGD's Actual (or the sum of the months). Some months: their sum.
@@ -120,24 +130,16 @@ const leaders = computed(() => chapters.value.flatMap((row) => {
   });
 }));
 
-const leaderColumns = computed(() => [
-  { key: 'Chapter', label: 'Chapter' },
-  ...headers.value.map((header) => ({ key: header, label: header, align: monthHeaders.value.includes(header) || header === actualHeader.value || header === standardHeader.value ? 'center' : undefined, value: (row) => toNumber(row[header]) ?? row[header] })),
-  ...(!actualHeader.value && monthHeaders.value.length ? [{ key: '_actual', label: 'Actual (sum)', align: 'center' }] : []),
-  ...(standardHeader.value ? [{ key: '_met', label: 'Met Standard', value: (row) => metLabel(row) }] : []),
-]);
-
 function metLabel(row) {
   if (row._actual === null || row._standard === null) return '—';
   return row._actual >= row._standard ? 'Yes' : `${row._standard - row._actual} short`;
 }
 
 const showChapter = computed(() => new Set(leaders.value.map((row) => row.Chapter)).size > 1);
-const firstNameColumn = computed(() => headers.value.findIndex((header) => /^last/i.test(header.trim())) + 1);
 function columnClass(header) {
   if (header === standardHeader.value || header === actualHeader.value) return 'num total';
   if (monthHeaders.value.includes(header)) return 'num month';
-  if (/^(gt|mc|service)$/i.test(header.trim())) return 'center';
+  if (/^service$/i.test(header.trim())) return 'center';
   return 'left';
 }
 const isZero = (row, header) => monthHeaders.value.includes(header) && toNumber(row[header]) === 0;
@@ -228,7 +230,7 @@ function handleExport() {
   if (!visibleLeaders.value.length) return;
   const columns = [
     { key: 'Sector', label: 'Sector' }, { key: 'Chapter', label: 'Chapter' },
-    ...shownHeaders.value.map((header) => ({ key: header, label: header })),
+    ...shownHeaders.value.map((header) => ({ key: header, label: header === NAME ? 'Name' : header })),
     ...(!isWholeYear.value || !actualHeader.value ? [{ key: '_actual', label: isWholeYear.value ? 'Actual (sum)' : `Actual (${periodLabel.value})` }] : []),
     ...(standardHeader.value && isWholeYear.value ? [{ key: '_met', label: 'Met Standard', value: metLabel }] : []),
   ];
@@ -319,7 +321,7 @@ onBeforeUnmount(() => { isActive = false; });
         </div>
         <p v-if="!isWholeYear" class="muted tiny">Showing {{ periodLabel }}. Actual counts only these months; Standard and OGD's Actual stay the whole year's, so "met the standard" is shown for the whole year only.</p>
       </div>
-      <div class="card-pad search-pad"><SearchInput v-model="leaderSearch" placeholder="Search name, service or area..." /></div>
+      <div class="card-pad search-pad"><SearchInput v-model="leaderSearch" placeholder="Search name or service..." /></div>
       <p v-if="!visibleLeaders.length" class="empty">{{ leaders.length ? 'No leaders match your search.' : 'Generate a chapter to see its leaders here.' }}</p>
       <!-- Laid out like OGD's own table; it grows with the number of leaders. -->
       <div v-else class="grid-wrap">
@@ -331,6 +333,7 @@ onBeforeUnmount(() => { isActive = false; });
                 <template v-if="monthHeaders.includes(header)">{{ header.trim().split(/\s+/)[0] }}<br><span class="yr">{{ header.trim().split(/\s+/)[1] }}</span></template>
                 <template v-else-if="header === standardHeader && !isWholeYear">{{ header }}<br><span class="yr">year</span></template>
                 <template v-else-if="header === actualHeader && !isWholeYear">{{ header }}<br><span class="yr">year</span></template>
+                <template v-else-if="header === NAME">Name</template>
                 <template v-else>{{ header }}</template>
               </th>
               <th v-if="!isWholeYear || !actualHeader" class="num total">Actual<br><span class="yr">{{ isWholeYear ? 'sum' : 'months shown' }}</span></th>
@@ -340,7 +343,7 @@ onBeforeUnmount(() => { isActive = false; });
             <tr v-for="row in sortedLeaders" :key="row.rowId" :class="{ met: isMet(row) === true, short: isMet(row) === false }">
               <td v-if="showChapter" class="left strong">{{ row.Chapter }}</td>
               <td v-for="header in shownHeaders" :key="header" :class="[columnClass(header), { zero: isZero(row, header) }]">
-                <template v-if="/^last/i.test(header.trim())"><span class="num-prefix">{{ row._number }}.</span> {{ row[header] }}</template>
+                <template v-if="header === NAME"><span class="num-prefix">{{ row._number }}.</span> {{ row[header] }}</template>
                 <template v-else>{{ row[header] }}</template>
               </td>
               <td v-if="!isWholeYear || !actualHeader" class="num total period">{{ row._actual }}</td>
