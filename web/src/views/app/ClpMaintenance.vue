@@ -362,13 +362,13 @@ onMounted(() => {
           <section class="card card-pad stack">
             <h2 class="card-title">Service Team ({{ ogdDetails.service_team.length }})</h2>
             <div v-if="ogdDetails.service_team.length" class="table-scroll">
-              <table class="mini">
+              <table class="mini mcards">
                 <thead><tr><th>#</th><th>Role</th><th>Name</th><th>Gender</th></tr></thead>
                 <tbody>
                   <tr v-for="(person, index) in ogdDetails.service_team" :key="`st-${index}`">
-                    <td>{{ index + 1 }}</td><td>{{ person.role }}</td>
-                    <td class="strong">{{ person.name }}<span v-if="person.memberId" class="muted small"> · {{ person.memberId }}</span></td>
-                    <td>{{ person.gender || '—' }}</td>
+                    <td class="mc-hide">{{ index + 1 }}</td><td data-label="Role"><span class="mc-v">{{ person.role }}</span></td>
+                    <td class="strong mc-title" style="order: -1">{{ person.name }}<span v-if="person.memberId" class="muted small"> · {{ person.memberId }}</span></td>
+                    <td data-label="Gender"><span class="mc-v">{{ person.gender || '—' }}</span></td>
                   </tr>
                 </tbody>
               </table>
@@ -379,19 +379,19 @@ onMounted(() => {
           <section class="card card-pad stack">
             <h2 class="card-title">Participants ({{ ogdDetails.participants.length }})</h2>
             <div v-if="ogdDetails.participants.length" class="table-scroll">
-              <table class="mini">
+              <table class="mini mcards">
                 <thead>
                   <tr><th>#</th><th>Name</th><th>Nickname</th><th>Age</th><th>Gender</th><th v-for="(column, index) in ogdDetails.session_columns" :key="`sc-${index}`" class="center">{{ column }}</th></tr>
                 </thead>
                 <tbody>
                   <tr v-for="(person, index) in ogdDetails.participants" :key="`p-${index}`">
-                    <td>{{ index + 1 }}</td>
-                    <td class="strong">{{ person.name }}</td>
-                    <td>{{ person.nickname || '—' }}</td>
-                    <td>{{ person.age ?? '—' }}</td>
-                    <td>{{ person.gender || '—' }}</td>
-                    <td v-for="(column, sessionIndex) in ogdDetails.session_columns" :key="`pa-${index}-${sessionIndex}`" class="center">
-                      <CircleCheck v-if="person.attendance?.[sessionIndex]" :size="16" class="attended" :aria-label="`Attended ${column}`" />
+                    <td class="mc-hide">{{ index + 1 }}</td>
+                    <td class="strong mc-title">{{ person.name }}</td>
+                    <td data-label="Nickname"><span class="mc-v">{{ person.nickname || '—' }}</span></td>
+                    <td data-label="Age"><span class="mc-v">{{ person.age ?? '—' }}</span></td>
+                    <td data-label="Gender"><span class="mc-v">{{ person.gender || '—' }}</span></td>
+                    <td v-for="(column, sessionIndex) in ogdDetails.session_columns" :key="`pa-${index}-${sessionIndex}`" class="center" :data-label="column">
+                      <span class="mc-v"><CircleCheck v-if="person.attendance?.[sessionIndex]" :size="16" class="attended" :aria-label="`Attended ${column}`" /><span v-else class="muted mc-only">—</span></span>
                     </td>
                   </tr>
                 </tbody>
@@ -403,11 +403,11 @@ onMounted(() => {
           <section class="card card-pad stack">
             <h2 class="card-title">Attendance (Sessions)</h2>
             <div v-if="ogdDetails.sessions.length" class="table-scroll">
-              <table class="mini">
+              <table class="mini mcards">
                 <thead><tr><th>Date</th><th>Talk</th><th>Speaker</th><th class="right"># of Pax</th></tr></thead>
                 <tbody>
                   <tr v-for="(session, index) in ogdDetails.sessions" :key="`se-${index}`">
-                    <td class="nowrap">{{ session.date }}</td><td class="strong">{{ index + 1 }}. {{ session.talk }}</td><td>{{ session.speaker || '—' }}</td><td class="right">{{ session.pax }} pax</td>
+                    <td class="nowrap" data-label="Date"><span class="mc-v">{{ session.date }}</span></td><td class="strong mc-title" style="order: -1">{{ index + 1 }}. {{ session.talk }}</td><td data-label="Speaker"><span class="mc-v">{{ session.speaker || '—' }}</span></td><td class="right" data-label="# of Pax"><span class="mc-v">{{ session.pax }} pax</span></td>
                   </tr>
                 </tbody>
               </table>
@@ -418,11 +418,11 @@ onMounted(() => {
           <section class="card card-pad stack">
             <h2 class="card-title">Graduates (Integrated to CFC)</h2>
             <div v-if="ogdDetails.graduates.length" class="table-scroll">
-              <table class="mini">
+              <table class="mini mcards">
                 <thead><tr><th>ID No.</th><th>Name</th><th>Gender</th><th>Household Head</th></tr></thead>
                 <tbody>
                   <tr v-for="(person, index) in ogdDetails.graduates" :key="`g-${index}`">
-                    <td class="nowrap">{{ person.memberId || '—' }}</td><td class="strong">{{ person.name }}</td><td>{{ person.gender || '—' }}</td><td>{{ person.householdHead || '—' }}</td>
+                    <td class="nowrap" data-label="ID No."><span class="mc-v">{{ person.memberId || '—' }}</span></td><td class="strong mc-title" style="order: -1">{{ person.name }}</td><td data-label="Gender"><span class="mc-v">{{ person.gender || '—' }}</span></td><td data-label="Household Head"><span class="mc-v">{{ person.householdHead || '—' }}</span></td>
                   </tr>
                 </tbody>
               </table>

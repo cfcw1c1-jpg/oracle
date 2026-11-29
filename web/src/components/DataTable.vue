@@ -215,8 +215,8 @@ tr.expanded td { background: var(--surface-hover); }
   .dt-tone-neutral { --tone: #94a3b8; }
 
   /* A field: one line each, "Label : value"; long values wrap under themselves. */
-  td { display: grid; grid-template-columns: minmax(84px, 34%) auto minmax(0, 1fr); column-gap: 8px; align-items: baseline; min-width: 0; padding: 0; border: 0; background: none !important; text-align: left !important; color: var(--ink-2); font-size: 13.5px; line-height: 1.4; }
-  td::before { content: attr(data-label); grid-column: 1; color: var(--muted); font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
+  td { display: grid; grid-template-columns: minmax(92px, 36%) auto minmax(0, 1fr); column-gap: 8px; align-items: baseline; min-width: 0; padding: 0; border: 0; background: none !important; text-align: left !important; color: var(--ink); font-size: 14px; line-height: 1.45; }
+  td::before { content: attr(data-label); grid-column: 1; color: var(--muted); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
   td::after { content: ':'; grid-column: 2; grid-row: 1; color: var(--muted); font-weight: 600; }
   td > .td-val { grid-column: 3; grid-row: 1; }
   td[data-label=""]::before, td[data-label=""]::after, td:not([data-label])::before, td:not([data-label])::after { content: none; }
@@ -227,6 +227,10 @@ tr.expanded td { background: var(--surface-hover); }
   .td-val:empty::after { content: '—'; color: var(--muted); }
   .td-val :deep(.row) { flex-wrap: wrap; }
   .td-val :deep(.grow) { min-width: 0; }
+  /* Show every value in full: nothing is cut off or kept on one line. */
+  td:not(.td-action) .td-val, td:not(.td-action) .td-val :deep(*) { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; -webkit-line-clamp: unset !important; line-clamp: none !important; max-width: 100%; overflow-wrap: anywhere; }
+  td:not(.td-action) .td-val :deep(.pill) { display: inline-flex; margin: 2px 4px 2px 0; line-height: 1.3; }
+  td:not(.td-action) .td-val :deep(.muted), td:not(.td-action) .td-val :deep(.tiny), td:not(.td-action) .td-val :deep(.small) { font-size: 12.5px; }
 
   /* The title: the first column, large, across the card. */
   td.dt-title { display: block; grid-column: 1 / -1; margin-bottom: 2px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }

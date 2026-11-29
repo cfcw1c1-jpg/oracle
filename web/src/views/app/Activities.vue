@@ -1034,18 +1034,18 @@ onBeforeUnmount(() => {
             </template>
             <p v-if="row.isInOgd && row.pendingInOgd && !chapterById.get(row.areaId)?.isReady" class="muted tiny">This chapter needs its Members Portal login before attendees can be added in OGD.</p>
             <div v-if="row.attendees.length" class="table-scroll">
-              <table class="mini">
+              <table class="mini mcards">
                 <thead><tr><th>#</th><th>Name</th><th>Member ID</th><th>Area</th><th>Service</th><th>Added by</th><th>In OGD</th><th></th></tr></thead>
                 <tbody>
                   <tr v-for="(attendee, index) in row.attendees" :key="attendeeKey(attendee)">
-                    <td>{{ index + 1 }}</td>
-                    <td class="strong">{{ attendee.name }}<span v-if="!attendee.matched" class="pill warning tiny-pill" title="Not found in Oracle's members list">not in members</span></td>
-                    <td class="nowrap">{{ attendee.memberId || '—' }}</td>
-                    <td>{{ attendee.area || '—' }}</td>
-                    <td>{{ attendee.service || '—' }}</td>
-                    <td>{{ SOURCE_LABELS[attendee.source] ?? attendee.source }}</td>
-                    <td><span class="pill tiny-pill" :class="ogdStateOf(row, attendee).tone" :title="attendee.ogdNote || ''">{{ ogdStateOf(row, attendee).label }}</span></td>
-                    <td><button v-if="attendee.source !== 'ogd' && attendee.ogd !== 'added'" class="icon-btn" aria-label="Remove attendee" @click="removeAttendee(row, attendee)"><X :size="14" /></button></td>
+                    <td class="mc-hide">{{ index + 1 }}</td>
+                    <td class="strong mc-title">{{ attendee.name }}<span v-if="!attendee.matched" class="pill warning tiny-pill" title="Not found in Oracle's members list">not in members</span></td>
+                    <td class="nowrap" data-label="Member ID"><span class="mc-v">{{ attendee.memberId || '—' }}</span></td>
+                    <td data-label="Area"><span class="mc-v">{{ attendee.area || '—' }}</span></td>
+                    <td data-label="Service"><span class="mc-v">{{ attendee.service || '—' }}</span></td>
+                    <td data-label="Added by"><span class="mc-v">{{ SOURCE_LABELS[attendee.source] ?? attendee.source }}</span></td>
+                    <td data-label="In OGD"><span class="mc-v"><span class="pill tiny-pill" :class="ogdStateOf(row, attendee).tone" :title="attendee.ogdNote || ''">{{ ogdStateOf(row, attendee).label }}</span></span></td>
+                    <td class="mc-corner"><button v-if="attendee.source !== 'ogd' && attendee.ogd !== 'added'" class="icon-btn" aria-label="Remove attendee" @click="removeAttendee(row, attendee)"><X :size="14" /></button></td>
                   </tr>
                 </tbody>
               </table>
