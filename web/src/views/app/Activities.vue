@@ -306,6 +306,10 @@ function syncStatus(row) {
   return { label: `${row.sync.found} activit${row.sync.found === 1 ? 'y' : 'ies'}${row.sync.isPartial ? ' (partial)' : ''}`, tone: row.sync.isPartial ? 'warning' : 'success' };
 }
 
+// One chapter (Chapter Head, MSG): no Chapters table, just its sync status.
+const isSingle = computed(() => chapters.value.length <= 1);
+const onlyChapter = computed(() => (chapters.value.length === 1 ? chapters.value[0] : null));
+
 const chapterColumns = [
   { key: 'sector', label: 'Sector' },
   { key: 'chapter', label: 'Chapter' },
@@ -935,9 +939,27 @@ onBeforeUnmount(() => {
     </div>
     <p class="muted small range-note">Showing activities that start from {{ range.from }} until {{ range.to }}. Sync from OGD reads the same range.</p>
 
-    <p v-if="isBusy" class="notice">Each chapter signs in to OGD and opens every activity in the range for its details and attendees, which can take a few minutes. Keep this page open until it finishes.</p>
+    <p v-if="isBusy" class="notice">{{ isSingle ? 'Oracle' : 'Each chapter' }} signs in to OGD and opens every activity in the range for its details and attendees, which can take a few minutes. Keep this page open until it finishes.</p>
 
-    <section class="card">
+    <!-- A Chapter Head or MSG has one chapter: its sync status in one line instead of a Chapters table. -->
+    <template v-if="isSingle">
+      <LoadingBlock v-if="loadState.status === 'loading'" />
+      <div v-else-if="loadState.status === 'error'" class="stack">
+        <p class="text-danger">{{ loadState.message }}</p>
+        <div><button class="btn btn-sm" @click="load">Try again</button></div>
+      </div>
+      <p v-else-if="!onlyChapter" class="muted small">No chapter is assigned to your account yet.</p>
+      <div v-else class="sync-line">
+        <span class="pill" :class="syncStatus(onlyChapter).tone">{{ syncStatus(onlyChapter).label }}</span>
+        <span v-if="onlyChapter.sync && !runningIds.has(onlyChapter.areaId)" class="muted small">Last synced {{ formatDateTime(onlyChapter.sync.syncedAt) }} · {{ onlyChapter.sync.from }} to {{ onlyChapter.sync.to }}</span>
+        <span v-if="!onlyChapter.isReady" class="muted small">Save your Members Portal login and Gmail under OGD Accounts first.</span>
+        <p v-if="onlyChapter.sync?.status === 'failed' && FAILURE_MESSAGES[onlyChapter.sync.failureCode]" class="small text-danger full">{{ FAILURE_MESSAGES[onlyChapter.sync.failureCode] }}</p>
+        <p v-if="onlyChapter.sync?.statusDetail" class="muted tiny detail full">{{ onlyChapter.sync.statusDetail }}</p>
+        <p v-if="rowErrors[onlyChapter.areaId]" class="small text-danger full">{{ rowErrors[onlyChapter.areaId] }}</p>
+      </div>
+    </template>
+
+    <section v-else class="card">
       <div class="card-pad section-head"><h2 class="section-title">Chapters</h2></div>
       <LoadingBlock v-if="loadState.status === 'loading'" />
       <div v-else-if="loadState.status === 'error'" class="card-pad stack">
@@ -1387,6 +1409,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.sync-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.sync-line .full { flex-basis: 100%; margin: 0; }
 .offline-note { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; padding: 10px 14px; border-radius: var(--radius-md, 10px); background: color-mix(in srgb, #f59e0b 16%, transparent); font-size: 13px; }
 .controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
 .date { width: 170px; max-width: 100%; }
