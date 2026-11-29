@@ -863,6 +863,13 @@ async function confirmCopyAttendees() {
   }
 }
 
+// OGD sends some labels in capitals ("UNIT HEAD"); shown as "Unit Head".
+function niceLabel(label) {
+  const text = String(label ?? '');
+  if (!/[A-Z]/.test(text) || text !== text.toUpperCase()) return text;
+  return text.toLowerCase().replace(/\b([a-z])/g, (letter) => letter.toUpperCase()).replace(/\b(Ogd|Clp|Cfc|Id|Msg|Hold|Sold|Sfc|Kfc|Yfc)\b/g, (word) => word.toUpperCase());
+}
+
 function detailEntries(activity) {
   return Object.entries(activity.details ?? {}).filter(([, value]) => value);
 }
@@ -1009,9 +1016,9 @@ onBeforeUnmount(() => {
           <div class="expanded stack" @click.stop>
             <div class="detail-grid">
               <div><span class="muted tiny">Chapter</span><p>{{ chapterById.get(row.areaId)?.chapter ?? '—' }}</p></div>
-              <div><span class="muted tiny">Description</span><p>{{ row.description || '—' }}</p></div>
-              <div v-for="[label, value] in Object.entries(row.ogdFields ?? {})" :key="`f-${label}`"><span class="muted tiny">{{ baseTitle(label) }}</span><p>{{ Array.isArray(value) ? (value.length ? value.join(', ') : 'None (open to all)') : (value === true ? 'Yes' : value === false ? 'No' : value) }}</p></div>
-              <div v-for="[label, value] in detailEntries(row)" :key="label"><span class="muted tiny">{{ label }}</span><p>{{ value }}</p></div>
+              <div v-if="row.description"><span class="muted tiny">Description</span><p>{{ row.description }}</p></div>
+              <div v-for="[label, value] in Object.entries(row.ogdFields ?? {})" :key="`f-${label}`"><span class="muted tiny">{{ niceLabel(baseTitle(label)) }}</span><p>{{ Array.isArray(value) ? (value.length ? value.join(', ') : 'None (open to all)') : (value === true ? 'Yes' : value === false ? 'No' : value) }}</p></div>
+              <div v-for="[label, value] in detailEntries(row)" :key="label"><span class="muted tiny">{{ niceLabel(label) }}</span><p>{{ value }}</p></div>
               <div v-if="row.syncedAt"><span class="muted tiny">Read from OGD</span><p>{{ formatDateTime(row.syncedAt) }}</p></div>
             </div>
 
@@ -1375,6 +1382,15 @@ onBeforeUnmount(() => {
 .expanded { padding: 12px 4px; text-align: left; cursor: default; }
 .detail-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 16px; }
 .detail-grid p { margin: 2px 0 0; word-break: break-word; }
+/* Phones: one compact "Label : value" line per detail, like the cards. */
+@media (max-width: 767.98px) {
+  .detail-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .detail-grid > div { display: grid; grid-template-columns: minmax(96px, 38%) auto minmax(0, 1fr); column-gap: 8px; align-items: baseline; padding: 7px 0; border-bottom: 1px dashed var(--line); }
+  .detail-grid > div:last-child { border-bottom: 0; }
+  .detail-grid > div::after { content: ':'; grid-column: 2; grid-row: 1; color: var(--muted); font-weight: 600; }
+  .detail-grid > div > span { grid-column: 1; grid-row: 1; font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; text-transform: none; }
+  .detail-grid > div > p { grid-column: 3; grid-row: 1; margin: 0; font-size: 14px; line-height: 1.4; color: var(--ink); overflow-wrap: anywhere; }
+}
 .links { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 10px; }
 .lk { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
 .lk-head { display: flex; align-items: flex-start; gap: 10px; }
