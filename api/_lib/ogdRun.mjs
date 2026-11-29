@@ -6,6 +6,7 @@ import { HttpError } from './access.mjs';
 import { crashReport, launchBrowser, recoverFromCrash } from './browser.mjs';
 import { createGmailOtpReader } from './gmailOtp.mjs';
 import { AutomationFailure, loginToOgd } from './ogdLogin.mjs';
+import { pickConnection } from './ogdConnections.mjs';
 import { decryptSecret, encryptSecret } from './secrets.mjs';
 
 // Repeated failures can lock a Members Portal or Gmail account, so logins are spaced.
@@ -44,7 +45,7 @@ function scrub(text, secrets) {
 }
 
 // One conditional update, so two simultaneous requests cannot both start.
-async function claimRun(db, areaId, userId, cooldownMs) {
+async function claimRun(db, connectionId, userId, cooldownMs) {
   const now = Date.now();
   const cooldownCutoff = new Date(now - cooldownMs).toISOString();
   const staleCutoff = new Date(now - STALE_RUN_MS).toISOString();
@@ -57,9 +58,9 @@ async function claimRun(db, areaId, userId, cooldownMs) {
       last_attempt_at: new Date(now).toISOString(),
       last_attempt_by: userId,
     })
-    .eq('area_id', areaId)
+    .eq('id', connectionId)
     .or(`last_attempt_at.is.null,and(status.neq.running,last_attempt_at.lt."${cooldownCutoff}"),last_attempt_at.lt."${staleCutoff}"`)
-    .select('area_id');
+    .select('id');
   if (error) throw error;
   return data.length > 0;
 }
@@ -222,18 +223,20 @@ function sessionColumns(result, row, areaId, now) {
   return columns;
 }
 
+const CONNECTION_COLUMNS = 'id, profile_id, status, last_success_at, gmail_address, gmail_password_enc, ogd_username, ogd_password_enc, last_attempt_at, ogd_session_enc, ogd_session_saved_at, ogd_session_reuse_off_until';
+
 // Signs a chapter in to OGD, optionally runs afterLogin on the signed-in page,
-// and records the outcome as the chapter's connection status. With
+// and records the outcome as that login's connection status. With
 // recordingPath, the run is traced and saved to that path in RECORDING_BUCKET.
 export async function runChapterLogin({ db, areaId, userId, afterLogin, recordingPath = null }) {
-  const { data: row, error } = await db
+  const { data: rows, error } = await db
     .from('ogd_chapter_connections')
-    .select('gmail_address, gmail_password_enc, ogd_username, ogd_password_enc, last_attempt_at, ogd_session_enc, ogd_session_saved_at, ogd_session_reuse_off_until')
-    .eq('area_id', areaId)
-    .maybeSingle();
+    .select(CONNECTION_COLUMNS)
+    .eq('area_id', areaId);
   if (error) throw error;
-  if (!row?.gmail_password_enc || !row?.ogd_password_enc) {
-    throw new HttpError(409, 'This chapter needs both its Members Portal login and its Gmail first.');
+  const row = pickConnection(rows ?? [], userId);
+  if (!row) {
+    throw new HttpError(409, 'Nobody in this chapter has saved both a Members Portal login and a Gmail yet. Set yours up on OGD Accounts first.');
   }
 
   const startedAt = Date.now();
@@ -241,8 +244,10 @@ export async function runChapterLogin({ db, areaId, userId, afterLogin, recordin
   const storageState = keepSession ? savedSession(row, areaId, startedAt) : null;
   const isFreshSession = Boolean(storageState) && startedAt - new Date(row.ogd_session_saved_at).getTime() < SESSION_TRUSTED_MS;
 
-  if (!(await claimRun(db, areaId, userId, isFreshSession ? SESSION_COOLDOWN_MS : COOLDOWN_MS))) {
-    throw new HttpError(429, 'A login was attempted for this chapter moments ago. Please wait a minute and try again.');
+  if (!(await claimRun(db, row.id, userId, isFreshSession ? SESSION_COOLDOWN_MS : COOLDOWN_MS))) {
+    throw new HttpError(429, row.profile_id === userId
+      ? 'Your OGD login for this chapter was used moments ago. Please wait a minute and try again.'
+      : 'The OGD login used for this chapter was used moments ago. Please wait a minute and try again.');
   }
 
   // A login after a rejected session still keeps a minute from the last attempt.
@@ -263,9 +268,9 @@ export async function runChapterLogin({ db, areaId, userId, afterLogin, recordin
       updated_at: finishedAt,
       ...(result.status === 'connected' ? { last_success_at: finishedAt } : {}),
     })
-    .eq('area_id', areaId);
+    .eq('id', row.id);
   if (updateError) throw updateError;
 
   const recording = tracePath ? await uploadRecording(db, tracePath, recordingPath).catch(() => null) : null;
-  return { ...statusColumns, afterLoginResult, recording };
+  return { ...statusColumns, afterLoginResult, recording, connectionId: row.id, usedOwnLogin: row.profile_id === userId };
 }

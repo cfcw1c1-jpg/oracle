@@ -56,7 +56,7 @@ export const GET = route(async (request) => {
   const { startIso, endIso } = rangeBounds(range);
 
   const [connections, syncs, rows, typeRows, forms] = await Promise.all([
-    fetchAllRows(() => db.from('ogd_chapter_connections').select('area_id, gmail_updated_at, ogd_updated_at').in('area_id', areaIds).order('area_id')),
+    fetchAllRows(() => db.from('ogd_chapter_connections').select('area_id, gmail_updated_at, ogd_updated_at').in('area_id', areaIds).order('area_id').order('id')),
     fetchAllRows(() => db.from('activity_syncs').select('*').in('area_id', areaIds).order('area_id')),
     fetchAllRows(() => db.from('activities').select(ACTIVITY_COLUMNS).in('area_id', areaIds).gte('starts_at', startIso).lte('starts_at', endIso).order('starts_at', { ascending: false }).order('id')),
     fetchAllRows(() => db.from('activities').select('activity_type').in('area_id', areaIds).not('activity_type', 'is', null).order('id')),
@@ -65,7 +65,7 @@ export const GET = route(async (request) => {
   const formByArea = new Map(forms.map((row) => [row.area_id, row]));
   // The newest form read from any of the caller's chapters.
   const newestForm = forms.filter((row) => row.schema).sort((a, b) => String(b.captured_at).localeCompare(String(a.captured_at)))[0];
-  const connectionByArea = new Map(connections.map((row) => [row.area_id, row]));
+  const connectionByArea = new Map(connections.filter((row) => row.gmail_updated_at && row.ogd_updated_at).map((row) => [row.area_id, row]));
   const syncByArea = new Map(syncs.map((row) => [row.area_id, row]));
 
   return {

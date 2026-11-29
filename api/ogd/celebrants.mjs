@@ -7,7 +7,7 @@ export const GET = route(async (request) => {
   const { db, chapters } = await authorize(request, 'celebrants');
 
   const [connections, reports] = await Promise.all([
-    fetchAllRows(() => db.from('ogd_chapter_connections').select('area_id, gmail_updated_at, ogd_updated_at').order('area_id')),
+    fetchAllRows(() => db.from('ogd_chapter_connections').select('area_id, gmail_updated_at, ogd_updated_at').order('area_id').order('id')),
     fetchAllRows(() =>
       db
         .from('ogd_celebrant_reports')
@@ -16,7 +16,7 @@ export const GET = route(async (request) => {
         .order('area_id'),
     ),
   ]);
-  const connectionByArea = new Map(connections.map((row) => [row.area_id, row]));
+  const connectionByArea = new Map(connections.filter((row) => row.gmail_updated_at && row.ogd_updated_at).map((row) => [row.area_id, row]));
   const reportsByArea = new Map();
   for (const row of reports) {
     reportsByArea.set(row.area_id, { ...reportsByArea.get(row.area_id), [row.kind]: row });

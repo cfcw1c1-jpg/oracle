@@ -254,7 +254,7 @@ async function runBackgroundStretch({ db, areaId, chapter, userId, part, run, re
       // The stuck sign-in still marks the chapter as running; free it for the retry.
       await db.from('ogd_chapter_connections')
         .update({ status: 'failed', failure_code: 'run_interrupted', status_detail: 'The sign-in took too long and was stopped.' })
-        .eq('area_id', areaId).eq('status', 'running');
+        .eq('area_id', areaId).eq('last_attempt_by', userId).eq('status', 'running');
       await db.from('ogd_member_syncs')
         .update({ status: 'failed', failure_code: 'run_interrupted', status_detail: 'A run took too long and was stopped; it is tried again.' })
         .eq('area_id', areaId);

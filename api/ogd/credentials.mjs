@@ -39,10 +39,12 @@ export const POST = route(async (request) => {
         ogd_session_enc: null, ogd_session_saved_at: null, ogd_session_reuse_off_until: null }
     : { gmail_address: identifier, gmail_password_enc: encryptSecret(password, areaId, 'gmail'), gmail_updated_at: now, gmail_updated_by: userId };
 
-  // A previous result says nothing about credentials that just changed.
+  // Each person's logins are their own (a Chapter Head and the MSG of one
+  // chapter keep separate ones). A previous result says nothing about
+  // credentials that just changed.
   const { error } = await db.from('ogd_chapter_connections').upsert(
-    { area_id: areaId, ...credentialColumns, status: 'idle', failure_code: null, status_detail: null, updated_at: now },
-    { onConflict: 'area_id' },
+    { area_id: areaId, profile_id: userId, ...credentialColumns, status: 'idle', failure_code: null, status_detail: null, updated_at: now },
+    { onConflict: 'area_id,profile_id' },
   );
   if (error) throw error;
 

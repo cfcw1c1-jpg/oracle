@@ -4,17 +4,18 @@ import { isReuseOff, savedSession } from '../_lib/ogdRun.mjs';
 import { touchSession } from '../_lib/ogdSession.mjs';
 
 // Called every few minutes by the OGD status light while Oracle is open. For
-// each of the caller's chapters with a saved OGD session, touches OGD so the
+// each of the caller's own OGD logins with a saved session, touches OGD so the
 // session does not time out, and drops sessions OGD has already ended.
 export const POST = route(async (request) => {
-  const { db, chapters } = await authorize(request, 'accounts');
+  const { db, userId, chapters } = await authorize(request, 'accounts');
   const areaIds = chapters.map((chapter) => chapter.areaId);
   if (!areaIds.length) return { chapters: [] };
 
   const { data: rows, error } = await db
     .from('ogd_chapter_connections')
-    .select('area_id, status, ogd_session_enc, ogd_session_saved_at, ogd_session_reuse_off_until')
+    .select('id, area_id, status, ogd_session_enc, ogd_session_saved_at, ogd_session_reuse_off_until')
     .in('area_id', areaIds)
+    .eq('profile_id', userId)
     .not('ogd_session_enc', 'is', null);
   if (error) throw error;
 
@@ -34,7 +35,7 @@ export const POST = route(async (request) => {
     const { error: updateError } = await db
       .from('ogd_chapter_connections')
       .update(columns)
-      .eq('area_id', row.area_id)
+      .eq('id', row.id)
       .eq('ogd_session_saved_at', row.ogd_session_saved_at);
     if (updateError) console.error('[ogd] keep-alive save failed:', updateError.message);
     return { areaId: row.area_id, alive: touched.alive };

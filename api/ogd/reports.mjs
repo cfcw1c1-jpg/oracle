@@ -6,7 +6,7 @@ export const GET = route(async (request) => {
   const target = currentReportMonth();
 
   const [connections, reports] = await Promise.all([
-    fetchAllRows(() => db.from('ogd_chapter_connections').select('area_id, gmail_updated_at, ogd_updated_at').order('area_id')),
+    fetchAllRows(() => db.from('ogd_chapter_connections').select('area_id, gmail_updated_at, ogd_updated_at').order('area_id').order('id')),
     fetchAllRows(() =>
       db
         .from('ogd_monthly_reports')
@@ -15,7 +15,7 @@ export const GET = route(async (request) => {
         .order('area_id'),
     ),
   ]);
-  const connectionByArea = new Map(connections.map((row) => [row.area_id, row]));
+  const connectionByArea = new Map(connections.filter((row) => row.gmail_updated_at && row.ogd_updated_at).map((row) => [row.area_id, row]));
   const reportByArea = new Map(reports.map((row) => [row.area_id, row]));
 
   return {

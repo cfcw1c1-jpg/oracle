@@ -31,7 +31,7 @@ export const POST = route(async (request) => {
     ]);
     if (connections.error) throw connections.error;
     if (syncs.error) throw syncs.error;
-    const connectionByArea = new Map(connections.data.map((row) => [row.area_id, row]));
+    const connectionByArea = new Map(connections.data.filter((row) => row.gmail_updated_at && row.ogd_updated_at).map((row) => [row.area_id, row]));
     const syncByArea = new Map(syncs.data.map((row) => [row.area_id, row]));
     return {
       chapters: chapters.map((entry) => {

@@ -17,7 +17,7 @@ const props = defineProps({ scopes: { type: Array, required: true } });
 // One Global Data. MSG and Chapter Heads use their own portal account, so the
 // Gmail that receives its OTP is set on the same tab. Sector only sees status.
 const COPY = {
-  accounts: { tab: 'Logins', subtitle: 'Set the Members Portal login, and the Gmail that receives its OTP, for each chapter.' },
+  accounts: { tab: 'Logins', subtitle: 'Set your own Members Portal login, and the Gmail that receives its OTP, for each chapter. Everyone keeps their own (a Chapter Head and the MSG of one chapter each set theirs), and OGD tasks you start use yours.' },
   sector: { tab: 'Status', subtitle: 'See whether each chapter can sign in to OGD.' },
 };
 const CREDENTIALS = {
@@ -60,6 +60,11 @@ const loadState = reactive({ status: 'loading', message: '' });
 const search = ref('');
 const isGuideOpen = ref(true);
 const editing = ref(null);
+// Others in the chapter with their own OGD logins saved.
+function teammatesTitle(row) {
+  return row.teammates.map((person) => `${person.name}${person.role ? ` (${person.role})` : ''}: ${person.ready ? (person.status === 'connected' ? 'signed in to OGD' : 'logins saved') : 'logins not finished'}`).join('\n');
+}
+
 const form = reactive({ credential: 'ogd', identifier: '', password: '', error: '', isSaving: false });
 const formCopy = computed(() => CREDENTIALS[form.credential]);
 const testingIds = ref(new Set());
@@ -650,8 +655,10 @@ onBeforeUnmount(() => {
         </template>
         <template #cell-accounts="{ row }">
           <div class="chapter-cell">
-            <span class="tiny account"><span class="muted">Portal:</span> {{ row.ogdUsername || 'Not set' }}</span>
-            <span class="tiny account"><span class="muted">Gmail:</span> {{ row.gmailAddress || 'Not set' }}</span>
+            <span class="tiny account"><span class="muted">{{ scope === 'accounts' ? 'Your portal:' : 'Portal:' }}</span> {{ row.ogdUsername || 'Not set' }}</span>
+            <span class="tiny account"><span class="muted">{{ scope === 'accounts' ? 'Your Gmail:' : 'Gmail:' }}</span> {{ row.gmailAddress || 'Not set' }}</span>
+            <span v-if="row.loginOwner" class="tiny account"><span class="muted">Login of:</span> {{ row.loginOwner }}</span>
+            <span v-if="row.teammates?.length" class="tiny account teammates" :title="teammatesTitle(row)"><span class="muted">Also set up:</span> {{ row.teammates.map((person) => person.role ? `${person.name} (${person.role})` : person.name).join(', ') }}</span>
           </div>
         </template>
         <template #cell-status="{ row }">
@@ -699,10 +706,10 @@ onBeforeUnmount(() => {
               <button class="btn btn-sm btn-danger" :disabled="startingIds.has(row.areaId)" :title="stoppingIds.has(row.areaId) ? 'Clears the sync now instead of waiting for the current run to end' : 'Stops after the current run'" @click="stopSync(row)"><Square :size="13" />{{ stoppingIds.has(row.areaId) ? 'Force stop' : 'Stop Sync' }}</button>
             </template>
             <template v-else-if="row.ownConfigured && row.otherConfigured">
-              <button class="btn btn-sm" :disabled="row.status === 'running' || testingIds.has(row.areaId)" :title="row.status === 'running' && !testingIds.has(row.areaId) ? 'Waiting: this chapter is signing in to OGD for another task. The buttons come back when it ends.' : undefined" @click="testLogin(row)"><LogIn :size="13" />{{ testingIds.has(row.areaId) ? 'Testing…' : 'Test Login' }}</button>
-              <button class="btn btn-sm" :disabled="row.status === 'running' || testingIds.has(row.areaId)" :title="row.status === 'running' && !testingIds.has(row.areaId) ? 'Waiting: this chapter is signing in to OGD for another task. The buttons come back when it ends.' : undefined" @click="syncMembers(row, 'info')"><RefreshCw :size="13" />Sync Members</button>
-              <button class="btn btn-sm" :disabled="row.status === 'running' || testingIds.has(row.areaId)" :title="row.status === 'running' && !testingIds.has(row.areaId) ? 'Waiting: this chapter is signing in to OGD for another task. The buttons come back when it ends.' : undefined" @click="syncMembers(row, 'formations')"><GraduationCap :size="13" />Sync Formations</button>
-              <button v-if="scope === 'accounts' && changeCount(row.areaId)" class="btn btn-sm btn-primary span-2" :disabled="row.status === 'running' || testingIds.has(row.areaId)" :title="row.status === 'running' && !testingIds.has(row.areaId) ? 'Waiting: this chapter is signing in to OGD for another task. The buttons come back when it ends.' : undefined" @click="pushChanges(row)"><UploadCloud :size="13" />Push to OGD ({{ changeCount(row.areaId) }})</button>
+              <button class="btn btn-sm" :disabled="row.status === 'running' || testingIds.has(row.areaId)" :title="row.status === 'running' && !testingIds.has(row.areaId) ? 'Waiting: your OGD login for this chapter is in use by another task. The buttons come back when it ends.' : undefined" @click="testLogin(row)"><LogIn :size="13" />{{ testingIds.has(row.areaId) ? 'Testing…' : 'Test Login' }}</button>
+              <button class="btn btn-sm" :disabled="row.status === 'running' || testingIds.has(row.areaId)" :title="row.status === 'running' && !testingIds.has(row.areaId) ? 'Waiting: your OGD login for this chapter is in use by another task. The buttons come back when it ends.' : undefined" @click="syncMembers(row, 'info')"><RefreshCw :size="13" />Sync Members</button>
+              <button class="btn btn-sm" :disabled="row.status === 'running' || testingIds.has(row.areaId)" :title="row.status === 'running' && !testingIds.has(row.areaId) ? 'Waiting: your OGD login for this chapter is in use by another task. The buttons come back when it ends.' : undefined" @click="syncMembers(row, 'formations')"><GraduationCap :size="13" />Sync Formations</button>
+              <button v-if="scope === 'accounts' && changeCount(row.areaId)" class="btn btn-sm btn-primary span-2" :disabled="row.status === 'running' || testingIds.has(row.areaId)" :title="row.status === 'running' && !testingIds.has(row.areaId) ? 'Waiting: your OGD login for this chapter is in use by another task. The buttons come back when it ends.' : undefined" @click="pushChanges(row)"><UploadCloud :size="13" />Push to OGD ({{ changeCount(row.areaId) }})</button>
             </template>
           </div>
         </template>
@@ -753,7 +760,7 @@ onBeforeUnmount(() => {
       <form class="stack" @submit.prevent="saveCredential">
         <label class="field"><span class="field-label">{{ formCopy.identifierLabel }}</span><input v-model="form.identifier" class="input" :type="formCopy.type" :placeholder="formCopy.hint" :maxlength="formCopy.maxIdentifier" autocapitalize="none" autocomplete="off" spellcheck="false" /></label>
         <PasswordField v-model="form.password" :label="formCopy.passwordLabel" :placeholder="isSaved(editing, form.credential) ? 'Enter the password again to save' : formCopy.passwordHint" :maxlength="formCopy.maxPassword" autocomplete="new-password" />
-        <p class="muted small">Stored encrypted and used only to sign this chapter in to OGD. It can't be viewed again after saving.</p>
+        <p class="muted small">This is your own login for this chapter: others in the chapter keep theirs, and saving it never changes anyone else's. Stored encrypted and used only to sign in to OGD for tasks you start (or, if they have no login of their own, teammates' tasks in this chapter). It can't be viewed again after saving.</p>
         <p v-if="form.error" class="small text-danger">{{ form.error }}</p>
         <div class="row actions">
           <button type="button" class="btn" :disabled="form.isSaving" @click="editing = null">Cancel</button>
