@@ -35,8 +35,8 @@ const isSavingFolder = ref(false);
 const fileInput = ref(null);
 // Folder or file being shared: { type, id, name }.
 const shareTarget = ref(null);
-// Folders whose subfolders are hidden in the tree.
-const collapsed = ref(new Set());
+// Folders whose subfolders are shown in the tree. Every folder starts closed.
+const expanded = ref(new Set());
 const selectedFileIds = ref(new Set());
 const isDeletingFiles = ref(false);
 const isDragging = ref(false);
@@ -72,7 +72,7 @@ const folderTree = computed(() => {
       if (seen.has(folder.id)) continue;
       const hasChildren = Boolean(childrenOf.value.get(folder.id)?.length);
       rows.push({ folder, depth, hasChildren });
-      if (isDraggingFiles.value || !collapsed.value.has(folder.id)) walk(folder.id, depth + 1, new Set([...seen, folder.id]));
+      if (isDraggingFiles.value || expanded.value.has(folder.id)) walk(folder.id, depth + 1, new Set([...seen, folder.id]));
     }
   };
   walk(null, 0, new Set());
@@ -91,11 +91,17 @@ const allFolderRows = computed(() => {
   walk(null, 0, new Set());
   return rows;
 });
+// "2 folders · 5 files" for a folder (its own files and the folders directly inside it).
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+function countLabel(folder) {
+  const folderCount = childrenOf.value.get(folder.id)?.length ?? 0;
+  return [folderCount ? plural(folderCount, 'folder') : '', plural(folder.fileCount || 0, 'file')].filter(Boolean).join(' · ');
+}
 function toggleFolder(folderId) {
-  const next = new Set(collapsed.value);
+  const next = new Set(expanded.value);
   if (next.has(folderId)) next.delete(folderId);
   else next.add(folderId);
-  collapsed.value = next;
+  expanded.value = next;
 }
 function folderPath(folder) {
   const path = [];
@@ -203,7 +209,8 @@ async function moveAllToR2() {
 
 function pickFolderIfNone() {
   const stillExists = folders.value.some((folder) => folder.id === selectedId.value);
-  if (!stillExists) selectedId.value = window.matchMedia('(min-width: 820px)').matches ? folders.value[0]?.id || null : null;
+  // Nothing opens by itself: the list starts with every folder closed.
+  if (!stillExists) selectedId.value = null;
 }
 
 async function loadFolders() {
@@ -407,9 +414,9 @@ watch(selectedId, (folderId) => {
   // Opening a folder (from a subfolder row or the path) shows it in the tree.
   const folder = folderById.value.get(folderId);
   if (folder) {
-    const next = new Set(collapsed.value);
-    for (const item of folderPath(folder).slice(0, -1)) next.delete(item.id);
-    collapsed.value = next;
+    const next = new Set(expanded.value);
+    for (const item of folderPath(folder).slice(0, -1)) next.add(item.id);
+    expanded.value = next;
   }
   loadFiles(folderId);
 });
@@ -876,8 +883,8 @@ onBeforeUnmount(() => {
           @click="selectedId = folder.id"
           @keydown.enter.prevent="selectedId = folder.id"
         >
-          <button v-if="hasChildren" class="twisty" :aria-label="collapsed.has(folder.id) ? `Show folders inside ${folder.name}` : `Hide folders inside ${folder.name}`" :aria-expanded="!collapsed.has(folder.id)" @click.stop="toggleFolder(folder.id)">
-            <ChevronRight :size="14" :class="{ open: !collapsed.has(folder.id) }" />
+          <button v-if="hasChildren" class="twisty" :aria-label="expanded.has(folder.id) ? `Hide folders inside ${folder.name}` : `Show folders inside ${folder.name}`" :aria-expanded="expanded.has(folder.id)" @click.stop="toggleFolder(folder.id)">
+            <ChevronRight :size="14" :class="{ open: expanded.has(folder.id) }" />
           </button>
           <span v-else class="twisty-space" />
           <span class="icon-chip"><component :is="folder.id === selectedId ? FolderOpen : Folder" :size="16" /></span>
@@ -888,7 +895,7 @@ onBeforeUnmount(() => {
           </span>
           <button v-if="canEdit" class="row-add" :aria-label="`New folder inside ${folder.name}`" title="New subfolder" @click.stop="newFolder(folder.id)"><FolderPlus :size="14" /></button>
           <HardDriveDownload v-if="isFolderSaved(folder.id)" class="saved-mark" :size="13" aria-label="Saved on this device" />
-          <span class="muted small">{{ folder.fileCount }}</span>
+          <span class="muted small count">{{ countLabel(folder) }}</span>
           <ChevronRight class="m-only muted" :size="16" />
         </div>
       </section>
@@ -929,7 +936,7 @@ onBeforeUnmount(() => {
               </nav>
               <h2 class="card-title">{{ selectedFolder.name }}</h2>
               <p v-if="selectedFolder.description" class="card-sub">{{ selectedFolder.description }}</p>
-              <p v-if="files.length" class="card-sub">{{ files.length }} file{{ files.length === 1 ? '' : 's' }} · {{ formatBytes(folderBytes) }}</p>
+              <p v-if="files.length || subfolders.length" class="card-sub">{{ [subfolders.length ? plural(subfolders.length, 'folder') : '', plural(files.length, 'file'), files.length ? formatBytes(folderBytes) : ''].filter(Boolean).join(' · ') }}</p>
               <p v-if="savedRoot" class="saved-line small">
                 <HardDriveDownload :size="13" />
                 <span>Saved on this device<template v-if="savedRootId !== selectedFolder.id"> with "{{ savedRoot.name }}"</template> · updated {{ formatSynced(savedRoot.syncedAt) }}</span>
@@ -952,7 +959,7 @@ onBeforeUnmount(() => {
               <span class="strong block wrap">{{ child.name }}</span>
               <span v-if="child.description" class="muted small block wrap">{{ child.description }}</span>
             </span>
-            <span class="muted small">{{ child.fileCount }} file{{ child.fileCount === 1 ? '' : 's' }}</span>
+            <span class="muted small count">{{ countLabel(child) }}</span>
             <button v-if="canEdit" class="link-btn danger" @click.stop="deleteFolder(child)"><Trash2 :size="13" />Delete</button>
             <ChevronRight class="muted" :size="16" />
           </div>
@@ -1022,6 +1029,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.count { white-space: nowrap; }
 .mat { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 18px; align-items: start; }
 .folder-search { padding: 0 20px 12px; }
 .folder { width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 20px; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; font-size: 13px; }
