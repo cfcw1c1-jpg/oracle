@@ -76,7 +76,26 @@ const headers = computed(() => {
 });
 const actualHeader = computed(() => headers.value.find((header) => /actual/i.test(header)) ?? null);
 const standardHeader = computed(() => headers.value.find((header) => /standard|\bstd\b|target|required/i.test(header)) ?? null);
-const monthHeaders = computed(() => headers.value.filter((header) => /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\s*\d{4}$/i.test(header.trim())));
+// Month filter: the months shown and counted (all twelve = the whole year).
+const MONTH_KEYS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+const pickedMonths = ref(new Set(MONTH_KEYS));
+const isWholeYear = computed(() => pickedMonths.value.size === MONTH_KEYS.length);
+function toggleMonth(key) {
+  const next = new Set(isWholeYear.value ? [] : pickedMonths.value);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  pickedMonths.value = next.size ? next : new Set(MONTH_KEYS);
+}
+const monthKeyOf = (header) => header.trim().slice(0, 3).toUpperCase();
+const periodLabel = computed(() => {
+  if (isWholeYear.value) return `${year.value}`;
+  const picked = MONTH_KEYS.filter((key) => pickedMonths.value.has(key)).map((key) => key[0] + key.slice(1).toLowerCase());
+  return `${picked.join(', ')} ${year.value}`;
+});
+const allMonthHeaders = computed(() => headers.value.filter((header) => /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\s*\d{4}$/i.test(header.trim())));
+const monthHeaders = computed(() => allMonthHeaders.value.filter((header) => pickedMonths.value.has(monthKeyOf(header))));
+// The columns shown: OGD's, minus months not picked.
+const shownHeaders = computed(() => headers.value.filter((header) => !allMonthHeaders.value.includes(header) || monthHeaders.value.includes(header)));
 const toNumber = (value) => {
   const number = Number(String(value ?? '').replace(/[^\d.-]/g, ''));
   return String(value ?? '').trim() !== '' && Number.isFinite(number) ? number : null;
@@ -88,8 +107,14 @@ const leaders = computed(() => chapters.value.flatMap((row) => {
   return (report.records ?? []).map((cells, index) => {
     const record = { rowId: `${row.areaId}-${index}`, Chapter: row.chapter, Sector: row.sector };
     report.headers.forEach((header, column) => { record[header] = cells[column] ?? ''; });
+    // OGD numbers its rows in the LAST column ("1. ABARRO").
+    const lastHeader = report.headers.find((header) => /^last/i.test(header.trim()));
+    if (lastHeader) record[lastHeader] = String(record[lastHeader]).replace(/^\s*\d+\s*[.)]\s*/, '');
+    record._order = index;
     // When OGD gives no Actual column, it is the sum of the months.
-    record._actual = actualHeader.value ? toNumber(record[actualHeader.value]) : monthHeaders.value.reduce((sum, header) => sum + (toNumber(record[header]) ?? 0), 0);
+    // Whole year: OGD's Actual (or the sum of the months). Some months: their sum.
+    const monthSum = monthHeaders.value.reduce((sum, header) => sum + (toNumber(record[header]) ?? 0), 0);
+    record._actual = isWholeYear.value && actualHeader.value ? toNumber(record[actualHeader.value]) : monthSum;
     record._standard = standardHeader.value ? toNumber(record[standardHeader.value]) : null;
     return record;
   });
@@ -107,6 +132,30 @@ function metLabel(row) {
   return row._actual >= row._standard ? 'Yes' : `${row._standard - row._actual} short`;
 }
 
+const showChapter = computed(() => new Set(leaders.value.map((row) => row.Chapter)).size > 1);
+const firstNameColumn = computed(() => headers.value.findIndex((header) => /^last/i.test(header.trim())) + 1);
+function columnClass(header) {
+  if (header === standardHeader.value || header === actualHeader.value) return 'num total';
+  if (monthHeaders.value.includes(header)) return 'num month';
+  if (/^(gt|mc|service)$/i.test(header.trim())) return 'center';
+  return 'left';
+}
+const isZero = (row, header) => monthHeaders.value.includes(header) && toNumber(row[header]) === 0;
+function isMet(row) {
+  if (!isWholeYear.value || row._actual === null || row._standard === null) return null;
+  return row._actual >= row._standard;
+}
+// Chapter by chapter, in OGD's order, numbered like OGD within each chapter.
+const sortedLeaders = computed(() => {
+  const list = [...visibleLeaders.value].sort((a, b) => String(a.Chapter).localeCompare(String(b.Chapter)) || a._order - b._order);
+  const counters = new Map();
+  return list.map((row) => {
+    const number = (counters.get(row.Chapter) ?? 0) + 1;
+    counters.set(row.Chapter, number);
+    return { ...row, _number: number };
+  });
+});
+
 const visibleLeaders = computed(() => {
   const query = leaderSearch.value.trim().toLowerCase();
   return query ? leaders.value.filter((row) => Object.values(row).some((value) => String(value).toLowerCase().includes(query))) : leaders.value;
@@ -120,9 +169,9 @@ const summary = computed(() => {
   return {
     leaders: list.length,
     actual,
-    standard: standardHeader.value ? standard : null,
-    met: standardHeader.value ? withStandard.filter((row) => row._actual >= row._standard).length : null,
-    percent: standardHeader.value && standard ? Math.round((actual / standard) * 1000) / 10 : null,
+    standard: standardHeader.value && isWholeYear.value ? standard : null,
+    met: standardHeader.value && isWholeYear.value ? withStandard.filter((row) => row._actual >= row._standard).length : null,
+    percent: standardHeader.value && standard && isWholeYear.value ? Math.round((actual / standard) * 1000) / 10 : null,
   };
 });
 
@@ -177,8 +226,14 @@ async function generateAll() {
 
 function handleExport() {
   if (!visibleLeaders.value.length) return;
-  const columns = [{ key: 'Sector', label: 'Sector' }, ...leaderColumns.value.map((column) => ({ key: column.key, label: column.label, value: column.key === '_met' ? metLabel : undefined }))];
-  exportCsv(`leaders-one-on-one-summary-${year.value}`, columns, visibleLeaders.value);
+  const columns = [
+    { key: 'Sector', label: 'Sector' }, { key: 'Chapter', label: 'Chapter' },
+    ...shownHeaders.value.map((header) => ({ key: header, label: header })),
+    ...(!isWholeYear.value || !actualHeader.value ? [{ key: '_actual', label: isWholeYear.value ? 'Actual (sum)' : `Actual (${periodLabel.value})` }] : []),
+    ...(standardHeader.value && isWholeYear.value ? [{ key: '_met', label: 'Met Standard', value: metLabel }] : []),
+  ];
+  const suffix = isWholeYear.value ? '' : `-${MONTH_KEYS.filter((key) => pickedMonths.value.has(key)).join('-').toLowerCase()}`;
+  exportCsv(`leaders-one-on-one-summary-${year.value}${suffix}`, columns, sortedLeaders.value);
 }
 
 watch(year, () => {
@@ -246,21 +301,54 @@ onBeforeUnmount(() => { isActive = false; });
 
     <section v-if="loadState.status === 'success'" class="card">
       <div class="card-pad section-head">
-        <h2 class="section-title">Leaders Conducting 1-on-1s in {{ year }} ({{ leaders.length }})</h2>
+        <h2 class="section-title">Leaders Conducting 1-on-1s · {{ periodLabel }} ({{ leaders.length }})</h2>
         <button class="btn btn-sm" :disabled="!visibleLeaders.length" @click="handleExport"><Download :size="14" />Export</button>
       </div>
       <div v-if="leaders.length" class="card-pad summary">
         <div><span class="muted small">Leaders</span><strong>{{ summary.leaders }}</strong></div>
-        <div><span class="muted small">Actual 1-on-1s</span><strong>{{ summary.actual }}</strong></div>
+        <div><span class="muted small">Actual 1-on-1s{{ isWholeYear ? '' : ' (months shown)' }}</span><strong>{{ summary.actual }}</strong></div>
         <div v-if="summary.standard !== null"><span class="muted small">Standard</span><strong>{{ summary.standard }}</strong></div>
         <div v-if="summary.percent !== null"><span class="muted small">Actual vs Standard</span><strong>{{ summary.percent }}%</strong></div>
         <div v-if="summary.met !== null"><span class="muted small">Met the standard</span><strong>{{ summary.met }} of {{ summary.leaders }}</strong></div>
       </div>
+      <div class="card-pad month-pad">
+        <span class="field-label">Months</span>
+        <div class="month-chips" role="group" aria-label="Filter by month">
+          <button type="button" class="mchip" :class="{ on: isWholeYear }" :aria-pressed="isWholeYear" @click="pickedMonths = new Set(MONTH_KEYS)">Whole year</button>
+          <button v-for="key in MONTH_KEYS" :key="key" type="button" class="mchip" :class="{ on: !isWholeYear && pickedMonths.has(key) }" :aria-pressed="!isWholeYear && pickedMonths.has(key)" @click="toggleMonth(key)">{{ key[0] + key.slice(1).toLowerCase() }}</button>
+        </div>
+        <p v-if="!isWholeYear" class="muted tiny">Showing {{ periodLabel }}. Actual counts only these months; Standard and OGD's Actual stay the whole year's, so "met the standard" is shown for the whole year only.</p>
+      </div>
       <div class="card-pad search-pad"><SearchInput v-model="leaderSearch" placeholder="Search name, service or area..." /></div>
-      <DataTable :columns="leaderColumns" :rows="visibleLeaders" row-key="rowId" :initial-sort="{ key: 'Chapter', ascending: true }" :empty-text="leaders.length ? 'No leaders match your search.' : 'Generate a chapter to see its leaders here.'">
-        <template #cell-Chapter="{ value }"><span class="strong">{{ value }}</span></template>
-        <template #cell-_met="{ row }"><span class="pill" :class="metLabel(row) === 'Yes' ? 'success' : metLabel(row) === '—' ? '' : 'warning'">{{ metLabel(row) }}</span></template>
-      </DataTable>
+      <p v-if="!visibleLeaders.length" class="empty">{{ leaders.length ? 'No leaders match your search.' : 'Generate a chapter to see its leaders here.' }}</p>
+      <!-- Laid out like OGD's own table; it grows with the number of leaders. -->
+      <div v-else class="grid-wrap">
+        <table class="ogd-grid">
+          <thead>
+            <tr>
+              <th v-if="showChapter" class="left">Chapter</th>
+              <th v-for="header in shownHeaders" :key="header" :class="columnClass(header)">
+                <template v-if="monthHeaders.includes(header)">{{ header.trim().split(/\s+/)[0] }}<br><span class="yr">{{ header.trim().split(/\s+/)[1] }}</span></template>
+                <template v-else-if="header === standardHeader && !isWholeYear">{{ header }}<br><span class="yr">year</span></template>
+                <template v-else-if="header === actualHeader && !isWholeYear">{{ header }}<br><span class="yr">year</span></template>
+                <template v-else>{{ header }}</template>
+              </th>
+              <th v-if="!isWholeYear || !actualHeader" class="num total">Actual<br><span class="yr">{{ isWholeYear ? 'sum' : 'months shown' }}</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in sortedLeaders" :key="row.rowId" :class="{ met: isMet(row) === true, short: isMet(row) === false }">
+              <td v-if="showChapter" class="left strong">{{ row.Chapter }}</td>
+              <td v-for="header in shownHeaders" :key="header" :class="[columnClass(header), { zero: isZero(row, header) }]">
+                <template v-if="/^last/i.test(header.trim())"><span class="num-prefix">{{ row._number }}.</span> {{ row[header] }}</template>
+                <template v-else>{{ row[header] }}</template>
+              </td>
+              <td v-if="!isWholeYear || !actualHeader" class="num total period">{{ row._actual }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-if="visibleLeaders.length" class="card-pad muted tiny legend">Service: CH Chapter Head · UH Unit Head · HH Household Head · GT Governance Team · MC Mission Core. Rows in green met the standard; amber are short of it.</p>
     </section>
   </div>
 </template>
@@ -283,7 +371,33 @@ onBeforeUnmount(() => { isActive = false; });
 .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; padding-bottom: 0; }
 .summary > div { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); }
 .summary strong { font-size: 18px; font-weight: 600; }
+.empty { padding: 30px 20px; text-align: center; color: var(--muted); font-size: 13px; }
+.grid-wrap { overflow-x: auto; margin: 0 16px; border: 1px solid var(--line); border-radius: 10px; -webkit-overflow-scrolling: touch; }
+.ogd-grid { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ogd-grid th { position: sticky; top: 0; padding: 7px 6px; background: #002060; color: #fff; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; line-height: 1.15; text-align: center; white-space: nowrap; border-right: 1px solid rgba(255, 255, 255, 0.14); }
+.ogd-grid th .yr { font-weight: 400; opacity: 0.8; }
+.ogd-grid td { padding: 7px 6px; border-top: 1px solid var(--line); border-right: 1px solid var(--line); color: var(--ink); vertical-align: middle; }
+.ogd-grid tbody tr:nth-child(even) td { background: #f3f5f9; }
+.ogd-grid td.left, .ogd-grid th.left { text-align: left; }
+.ogd-grid td.left { white-space: nowrap; }
+.ogd-grid td.center { text-align: center; }
+.ogd-grid td.num { text-align: center; min-width: 34px; }
+.ogd-grid td.zero { color: #b6bfcc; }
+.ogd-grid td.total { font-weight: 700; min-width: 64px; }
+.ogd-grid th.total { background: #1d3f9e; }
+.ogd-grid tr.met td.total:last-child { color: #15803d; }
+.ogd-grid tr.short td.total:last-child { color: #b45309; }
+.ogd-grid tr.met td:first-child { box-shadow: inset 4px 0 0 #22c55e; }
+.ogd-grid tr.short td:first-child { box-shadow: inset 4px 0 0 #f59e0b; }
+.num-prefix { color: var(--muted); font-weight: 400; }
+.legend { padding-top: 10px; }
+.month-pad { display: flex; flex-direction: column; gap: 8px; padding-bottom: 0; }
+.month-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mchip { min-height: 32px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 12.5px; font-weight: 500; color: var(--ink-2); }
+.mchip.on { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); }
+.ogd-grid td.period { color: var(--primary); }
 @media (max-width: 767.98px) {
+  .grid-wrap { margin: 0 12px; }
   .year { width: 100%; }
   .service-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .generate-all { align-self: stretch; }
