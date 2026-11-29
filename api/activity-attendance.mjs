@@ -1,7 +1,7 @@
 import { createAdminClient, HttpError, route } from './_lib/access.mjs';
-import { attendeeKey, memberName } from './_lib/activities.mjs';
+import { attendeeKey, eventEndsAt, memberName, newAttendees } from './_lib/activities.mjs';
 import { normalizeText } from './_lib/ogdActivities.mjs';
-import { isAttendanceScanKey } from './_lib/secrets.mjs';
+import { scanKeyKind } from './_lib/secrets.mjs';
 
 // Two public ways to record attendance for one activity, no sign-in:
 //
@@ -31,14 +31,20 @@ async function findActivity(db, token) {
   return data;
 }
 
+// Returns the QR's kind. One made "until the event ends" stops working then.
 function requireScanKey(row, key) {
-  let isValid = false;
+  let kind = null;
   try {
-    isValid = isAttendanceScanKey(row.public_token, key);
+    kind = scanKeyKind(row.public_token, key);
   } catch {
-    isValid = false;
+    kind = null;
   }
-  if (!isValid) throw new HttpError(403, 'This scanner link is not valid. Scan the activity\'s attendance QR code again.');
+  if (!kind) throw new HttpError(403, 'This scanner link is not valid. Scan the activity\'s attendance QR code again.');
+  const endsAt = eventEndsAt(row);
+  if (kind === 'event' && endsAt && Date.now() > endsAt.getTime()) {
+    throw new HttpError(410, 'This attendance QR code has expired: the event has ended. Ask the organizer for a QR code with no time limit if attendance still needs to be taken.');
+  }
+  return { kind, endsAt: kind === 'event' && endsAt ? endsAt.toISOString() : null };
 }
 
 function publicView(row) {
@@ -73,8 +79,7 @@ async function addAttendees(db, row, newcomers) {
   let current = row;
   for (let attempt = 1; attempt <= SAVE_ATTEMPTS; attempt += 1) {
     const attendees = current.attendees ?? [];
-    const existing = new Set(attendees.map(attendeeKey));
-    const added = newcomers.filter((attendee) => !existing.has(attendeeKey(attendee)));
+    const added = newAttendees(attendees, newcomers);
     if (!added.length) return { row: current, addedKeys: new Set() };
     const next = [...attendees, ...added];
     const updatedAt = new Date().toISOString();
@@ -94,8 +99,8 @@ export const GET = route(async (request) => {
   const db = createAdminClient();
   const row = await findActivity(db, params.get('token'));
   if (params.has('key')) {
-    requireScanKey(row, params.get('key'));
-    return { activity: scannerView(row) };
+    const access = requireScanKey(row, params.get('key'));
+    return { activity: scannerView(row), access };
   }
   return { activity: publicView(row) };
 });
@@ -104,7 +109,7 @@ export const GET = route(async (request) => {
 // added, already (on the list before), or not_found.
 async function recordScans(db, body) {
   const row = await findActivity(db, body.token);
-  requireScanKey(row, body.key);
+  const access = requireScanKey(row, body.key);
   const ids = [...new Set((Array.isArray(body.memberIds) ? body.memberIds : []).map(cleanId).filter(Boolean))];
   if (!ids.length) throw new HttpError(400, 'Scan a Member ID first.');
   if (ids.length > MAX_IDS_PER_REQUEST) throw new HttpError(400, `Send at most ${MAX_IDS_PER_REQUEST} Member IDs at a time.`);
@@ -122,7 +127,7 @@ async function recordScans(db, body) {
     const attendee = toAttendee(member, 'scan', at);
     return { memberId: member.MemberIDNo, name: attendee.name, status: addedKeys.has(attendeeKey(attendee)) ? 'added' : 'already' };
   });
-  return { results, activity: scannerView(saved) };
+  return { results, activity: scannerView(saved), access };
 }
 
 export const POST = route(async (request) => {

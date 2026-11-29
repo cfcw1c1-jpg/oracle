@@ -1,7 +1,7 @@
 import { liveProgress } from './activityProgress.mjs';
 import { fetchAllRows, HttpError } from './access.mjs';
 import { cleanDetails, normalizeText } from './ogdActivities.mjs';
-import { attendanceScanKey } from './secrets.mjs';
+import { attendanceScanKey, eventScanKey } from './secrets.mjs';
 
 // Shared by the Activities routes: date checks, members lookups, attendee
 // matching and the shape the page receives.
@@ -76,11 +76,29 @@ export function attendeeKey(attendee) {
   return attendee.memberId ? `id:${attendee.memberId.toUpperCase()}` : `name:${normalizeText(attendee.name)}`;
 }
 
+// The same person, so never listed twice: the same Member ID; or, when either
+// has no Member ID (OGD sometimes gives only a name), the same name. Two
+// different Member IDs are two people even if their names match.
+export function isSameAttendee(a, b) {
+  if (a?.memberId && b?.memberId) return String(a.memberId).toUpperCase() === String(b.memberId).toUpperCase();
+  const name = normalizeText(a?.name);
+  return Boolean(name) && name === normalizeText(b?.name);
+}
+
+// The newcomers not already in the list (nor repeated among themselves).
+export function newAttendees(existing, newcomers) {
+  const result = [];
+  for (const attendee of newcomers) {
+    if (!(existing ?? []).some((other) => isSameAttendee(other, attendee)) && !result.some((other) => isSameAttendee(other, attendee))) result.push(attendee);
+  }
+  return result;
+}
+
 // Keeps attendees added in Oracle (or by link) and replaces OGD's own list.
 export function mergeAttendees(existing, fromOgd) {
   const kept = (existing ?? []).filter((attendee) => attendee.source !== 'ogd');
-  const seen = new Set(fromOgd.map(attendeeKey));
-  return [...fromOgd, ...kept.filter((attendee) => !seen.has(attendeeKey(attendee)))];
+  const list = newAttendees([], fromOgd);
+  return [...list, ...newAttendees(list, kept)];
 }
 
 // The activity exists in OGD: read from it, or created there from Oracle.
@@ -96,6 +114,14 @@ export function pendingForOgd(attendees) {
     .flatMap((attendee) => [attendee.memberId ? `id:${attendee.memberId.toUpperCase()}` : null, `name:${normalizeText(attendee.name)}`]).filter(Boolean));
   return list.filter((attendee) => attendee.source !== 'ogd' && attendee.memberId && attendee.ogd !== 'added' && attendee.ogd !== 'skipped'
     && !inOgd.has(`id:${attendee.memberId.toUpperCase()}`) && !inOgd.has(`name:${normalizeText(attendee.name)}`));
+}
+
+// When an event ends: its end time, else the end of its start day (Manila).
+export function eventEndsAt(row) {
+  if (row.ends_at) return new Date(row.ends_at);
+  if (!row.starts_at) return null;
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date(row.starts_at));
+  return new Date(`${day}T23:59:59.999+08:00`);
 }
 
 export function toActivity(row) {
@@ -121,6 +147,14 @@ export function toActivity(row) {
     attendeeTable: row.ogd_attendee_table,
     ogdUrl: row.ogd_url,
     publicToken: row.public_token,
+    // Scanner QR keys: until the event ends, and with no time limit.
+    scanKeyEvent: (() => {
+      try {
+        return row.public_token ? eventScanKey(row.public_token) : null;
+      } catch {
+        return null;
+      }
+    })(),
     scanKey: (() => {
       try {
         return row.public_token ? attendanceScanKey(row.public_token) : null;

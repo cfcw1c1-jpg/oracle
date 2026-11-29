@@ -69,8 +69,25 @@ export function attendanceScanKey(publicToken) {
   return createHmac('sha256', loadKey()).update(`activity-scan:${publicToken}`).digest('base64url').slice(0, 32);
 }
 
-export function isAttendanceScanKey(publicToken, key) {
+// The scanner QR comes in two kinds: with no time limit (the key above), or
+// one that stops working once the event has ended ("e." + its own key).
+export function eventScanKey(publicToken) {
+  return `e.${createHmac('sha256', loadKey()).update(`activity-scan-event:${publicToken}`).digest('base64url').slice(0, 32)}`;
+}
+
+const sameKey = (key, expected) => {
   const given = Buffer.from(String(key ?? ''), 'utf8');
-  const expected = Buffer.from(attendanceScanKey(publicToken), 'utf8');
-  return given.length === expected.length && timingSafeEqual(given, expected);
+  const wanted = Buffer.from(expected, 'utf8');
+  return given.length === wanted.length && timingSafeEqual(given, wanted);
+};
+
+export function isAttendanceScanKey(publicToken, key) {
+  return sameKey(key, attendanceScanKey(publicToken)) || sameKey(key, eventScanKey(publicToken));
+}
+
+// 'event' for the QR that ends with the event, 'unlimited', or null if neither.
+export function scanKeyKind(publicToken, key) {
+  if (sameKey(key, eventScanKey(publicToken))) return 'event';
+  if (sameKey(key, attendanceScanKey(publicToken))) return 'unlimited';
+  return null;
 }

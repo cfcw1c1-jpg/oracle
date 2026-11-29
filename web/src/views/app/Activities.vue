@@ -1,5 +1,5 @@
 <script setup>
-import { CalendarPlus, Check, Copy, CopyPlus, Users, Download, ExternalLink, Link2, Mail, Pencil, QrCode, RefreshCw, Send, Trash2, UserPlus, X } from 'lucide-vue-next';
+import { CalendarPlus, Check, Clock, Copy, CopyPlus, Users, Download, ExternalLink, Infinity as InfinityIcon, Link2, Mail, Pencil, QrCode, RefreshCw, Send, Trash2, UserPlus, X } from 'lucide-vue-next';
 import { computed, markRaw, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import AppModal from '@/components/AppModal.vue';
 import DataTable from '@/components/DataTable.vue';
@@ -227,8 +227,33 @@ function attendanceLink(activity) {
 // person taking attendance; they then scan members' ID QR codes and each
 // Member ID is added to this activity. The key in the link is signed by the
 // server, so the members' self check-in link cannot open the scanner.
-function scannerLink(activity) {
-  return activity?.scanKey ? `${window.location.origin}/attendance-scanner?token=${activity.publicToken}&key=${encodeURIComponent(activity.scanKey)}` : '';
+//
+// Two kinds of scanner QR: 'event' stops working once the event has ended
+// (its end time, else the end of its start day); 'unlimited' always works.
+// New QR codes are 'event' unless the event is already over.
+const qrKinds = reactive({});
+function eventEnd(activity) {
+  if (activity?.endsAt) return new Date(activity.endsAt);
+  if (!activity?.startsAt) return null;
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(activity.startsAt));
+  return new Date(`${day}T23:59:59.999+08:00`);
+}
+const hasEnded = (activity) => Boolean(eventEnd(activity) && Date.now() > eventEnd(activity).getTime());
+function qrKindOf(activity) {
+  if (!activity?.scanKeyEvent) return 'unlimited';
+  return qrKinds[activity.id] ?? (hasEnded(activity) ? 'unlimited' : 'event');
+}
+function qrKindNote(activity) {
+  if (qrKindOf(activity) === 'unlimited') return 'Works any time, including after the event.';
+  const end = eventEnd(activity);
+  if (hasEnded(activity)) return 'The event has ended, so this QR code no longer works. Choose No time limit.';
+  return end ? `Stops working when the event ends (${formatWhen(end.toISOString())}).` : 'Stops working when the event ends.';
+}
+const qrKindLabel = (activity) => (qrKindOf(activity) === 'event' ? 'valid until the event ends' : 'no time limit');
+
+function scannerLink(activity, kind = qrKindOf(activity)) {
+  const key = kind === 'event' ? activity?.scanKeyEvent : activity?.scanKey;
+  return key ? `${window.location.origin}/attendance-scanner?token=${activity.publicToken}&key=${encodeURIComponent(key)}` : '';
 }
 const qrActivity = ref(null);
 const qrImage = computed(() => (qrActivity.value ? qrSvg(scannerLink(qrActivity.value)) : ''));
@@ -239,13 +264,13 @@ function qrCaption(activity) {
   return [activity.name, day].filter(Boolean).join(' · ');
 }
 
-const qrFileName = (activity) => `attendance-qr-${String(activity.name).replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || activity.id}.png`;
+const qrFileName = (activity) => `attendance-qr-${String(activity.name).replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || activity.id}-${qrKindOf(activity) === 'event' ? 'until-event-ends' : 'no-time-limit'}.png`;
 
 // The QR has its own Email button, so Download saves it straight away.
 async function downloadScannerQr(activity) {
   isSavingQr.value = true;
   try {
-    saveBlob(await qrPng(scannerLink(activity), `Attendance: ${qrCaption(activity)}`), qrFileName(activity));
+    saveBlob(await qrPng(scannerLink(activity), `Attendance: ${qrCaption(activity)} (${qrKindLabel(activity)})`), qrFileName(activity));
   } finally {
     isSavingQr.value = false;
   }
@@ -257,9 +282,9 @@ async function emailScannerQr(activity) {
   isSavingQr.value = true;
   try {
     const caption = qrCaption(activity);
-    emailFile(await qrPng(scannerLink(activity), `Attendance: ${caption}`), qrFileName(activity), {
+    emailFile(await qrPng(scannerLink(activity), `Attendance: ${caption} (${qrKindLabel(activity)})`), qrFileName(activity), {
       subject: `Attendance scanner QR: ${caption}`,
-      message: `Hi,\n\nYou are taking attendance for ${caption}. Scan the attached QR code with your phone camera (or open the link below), then scan each member's ID QR code or type their Member ID.\n\n${scannerLink(activity)}\n\nPlease keep this QR code and link to the people taking attendance: anyone with them can add members to this activity.`,
+      message: `Hi,\n\nYou are taking attendance for ${caption}. Scan the attached QR code with your phone camera (or open the link below), then scan each member's ID QR code or type their Member ID.\n\n${scannerLink(activity)}\n\n${qrKindOf(activity) === 'event' ? `This QR code stops working when the event ends${eventEnd(activity) ? ` (${formatWhen(eventEnd(activity).toISOString())})` : ''}.` : 'This QR code has no time limit.'}\n\nPlease keep this QR code and link to the people taking attendance: anyone with them can add members to this activity.`,
     });
   } finally {
     isSavingQr.value = false;
@@ -1005,6 +1030,11 @@ onBeforeUnmount(() => {
                   <span class="lk-icon scan"><QrCode :size="16" /></span>
                   <div class="lk-text"><p class="lk-title">Attendance scanner</p><p class="lk-sub">For the person taking attendance: they scan this QR, then scan members' ID QR codes or type their Member ID.</p></div>
                 </div>
+                <div class="qr-kind" role="radiogroup" aria-label="QR code validity">
+                  <button type="button" role="radio" :aria-checked="qrKindOf(row) === 'event'" :class="{ on: qrKindOf(row) === 'event' }" :disabled="!row.scanKeyEvent" @click="qrKinds[row.id] = 'event'"><Clock :size="13" />Until event ends</button>
+                  <button type="button" role="radio" :aria-checked="qrKindOf(row) === 'unlimited'" :class="{ on: qrKindOf(row) === 'unlimited' }" @click="qrKinds[row.id] = 'unlimited'"><InfinityIcon :size="13" />No time limit</button>
+                </div>
+                <p class="lk-sub" :class="{ 'text-danger': qrKindOf(row) === 'event' && hasEnded(row) }">{{ qrKindNote(row) }}</p>
                 <div class="lk-actions">
                   <button class="btn btn-sm btn-primary" @click="qrActivity = row"><QrCode :size="13" />Show QR</button>
                   <button class="btn btn-sm" :disabled="isSavingQr" @click="downloadScannerQr(row)"><Download :size="13" />Download</button>
@@ -1089,6 +1119,11 @@ onBeforeUnmount(() => {
           <li>They scan each member's ID QR code, or type the Member ID. The member is added to this activity's attendees; only the Member ID is needed.</li>
         </ol>
       </div>
+      <div class="qr-kind" role="radiogroup" aria-label="QR code validity">
+        <button type="button" role="radio" :aria-checked="qrKindOf(qrActivity) === 'event'" :class="{ on: qrKindOf(qrActivity) === 'event' }" :disabled="!qrActivity.scanKeyEvent" @click="qrKinds[qrActivity.id] = 'event'"><Clock :size="13" />Until event ends</button>
+        <button type="button" role="radio" :aria-checked="qrKindOf(qrActivity) === 'unlimited'" :class="{ on: qrKindOf(qrActivity) === 'unlimited' }" @click="qrKinds[qrActivity.id] = 'unlimited'"><InfinityIcon :size="13" />No time limit</button>
+      </div>
+      <p class="small" :class="qrKindOf(qrActivity) === 'event' && hasEnded(qrActivity) ? 'text-danger' : 'muted'">{{ qrKindNote(qrActivity) }}</p>
       <p class="muted tiny">Give this QR code only to the people taking attendance: anyone with it can add members to this activity. Members checking themselves in use the attendance link instead.</p>
       <template #footer>
         <button class="btn" @click="copy(scannerLink(qrActivity), 'scan-link')"><component :is="copied === 'scan-link' ? Check : Copy" :size="14" />{{ copied === 'scan-link' ? 'Copied' : 'Copy Link' }}</button>
@@ -1117,6 +1152,11 @@ onBeforeUnmount(() => {
                 <span class="lk-icon scan"><QrCode :size="16" /></span>
                 <div class="lk-text"><p class="lk-title">Attendance scanner</p><p class="lk-sub">For the person taking attendance: they scan this QR, then scan members' ID QR codes or type their Member ID.</p></div>
               </div>
+              <div class="qr-kind" role="radiogroup" aria-label="QR code validity">
+                <button type="button" role="radio" :aria-checked="qrKindOf(savedActivity) === 'event'" :class="{ on: qrKindOf(savedActivity) === 'event' }" :disabled="!savedActivity.scanKeyEvent" @click="qrKinds[savedActivity.id] = 'event'"><Clock :size="13" />Until event ends</button>
+                <button type="button" role="radio" :aria-checked="qrKindOf(savedActivity) === 'unlimited'" :class="{ on: qrKindOf(savedActivity) === 'unlimited' }" @click="qrKinds[savedActivity.id] = 'unlimited'"><InfinityIcon :size="13" />No time limit</button>
+              </div>
+              <p class="lk-sub" :class="{ 'text-danger': qrKindOf(savedActivity) === 'event' && hasEnded(savedActivity) }">{{ qrKindNote(savedActivity) }}</p>
               <div class="lk-actions">
                 <button class="btn btn-sm btn-primary" @click="qrActivity = savedActivity"><QrCode :size="13" />Show QR</button>
                 <button class="btn btn-sm" :disabled="isSavingQr" @click="emailScannerQr(savedActivity)"><Mail :size="13" />Email</button>
@@ -1337,6 +1377,10 @@ onBeforeUnmount(() => {
 .lk-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
 .lk-sub { margin: 2px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
 .lk-url { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 10px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; line-height: 1.45; color: var(--ink-2); }
+.qr-kind { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 10px; background: var(--surface-soft); border: 1px solid var(--line); }
+.qr-kind button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; border: 0; border-radius: 8px; background: none; font-size: 13px; font-weight: 500; color: var(--ink-2); }
+.qr-kind button.on { background: var(--surface); color: var(--primary); font-weight: 600; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12); }
+.qr-kind button:disabled { opacity: 0.5; }
 .lk-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
 .lk-actions .btn { flex: 1 1 calc(33% - 8px); min-width: 96px; justify-content: center; min-height: 38px; }
 .url { flex: 1 1 240px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; padding: 4px 8px; background: var(--surface); border-radius: 6px; }

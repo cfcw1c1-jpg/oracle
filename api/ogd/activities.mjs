@@ -1,6 +1,6 @@
 import { authorize, fetchAllRows, HttpError, route } from '../_lib/access.mjs';
 import {
-  ACTIVITY_COLUMNS, attendeeKey, chapterMembers, memberName, membersById, parseRange, rangeBounds, toActivity,
+  ACTIVITY_COLUMNS, attendeeKey, chapterMembers, newAttendees, memberName, membersById, parseRange, rangeBounds, toActivity,
 } from '../_lib/activities.mjs';
 import { liveProgress } from '../_lib/activityProgress.mjs';
 
@@ -151,10 +151,9 @@ export const POST = route(async (request) => {
       if (row.source !== 'oracle' || row.push_status === 'pushed') throw new HttpError(409, 'This activity is already in OGD. Change it there, then sync.');
       const update = { ...fields };
       if (memberIds) {
-        const chosen = await resolveAttendees(db, memberIds, 'oracle');
-        const chosenKeys = new Set(chosen.map(attendeeKey));
-        const kept = (row.attendees ?? []).filter((attendee) => (attendee.source === 'link' || attendee.source === 'scan') && !chosenKeys.has(attendeeKey(attendee)));
-        update.attendees = [...chosen, ...kept];
+        const chosen = newAttendees([], await resolveAttendees(db, memberIds, 'oracle'));
+        const kept = (row.attendees ?? []).filter((attendee) => attendee.source === 'link' || attendee.source === 'scan');
+        update.attendees = [...chosen, ...newAttendees(chosen, kept)];
       }
       const { data, error } = await db.from('activities').update(update).eq('id', row.id).select(ACTIVITY_COLUMNS).single();
       if (error) throw error;
@@ -163,7 +162,7 @@ export const POST = route(async (request) => {
 
     const areaId = Number(values.areaId);
     if (!chapters.some((chapter) => chapter.areaId === areaId)) throw new HttpError(403, 'You cannot manage this chapter.');
-    const attendees = memberIds ? await resolveAttendees(db, memberIds, 'oracle') : [];
+    const attendees = memberIds ? newAttendees([], await resolveAttendees(db, memberIds, 'oracle')) : [];
     const { data, error } = await db.from('activities')
       .insert({ ...fields, area_id: areaId, source: 'oracle', attendees, created_by: userId })
       .select(ACTIVITY_COLUMNS).single();
@@ -184,8 +183,7 @@ export const POST = route(async (request) => {
     const removeKeys = new Set((body.remove ?? []).map(String));
     let attendees = (row.attendees ?? []).filter((attendee) => !removeKeys.has(attendeeKey(attendee)));
     const added = await resolveAttendees(db, (body.add ?? []).map(String), 'oracle');
-    const present = new Set(attendees.map(attendeeKey));
-    attendees = [...attendees, ...added.filter((attendee) => !present.has(attendeeKey(attendee)))];
+    attendees = [...attendees, ...newAttendees(attendees, added)];
     const { data, error } = await db.from('activities').update({ attendees, updated_at: new Date().toISOString() }).eq('id', row.id).select(ACTIVITY_COLUMNS).single();
     if (error) throw error;
     return { activity: toActivity(data) };
@@ -208,8 +206,7 @@ export const POST = route(async (request) => {
 
     const results = [];
     for (const target of targets) {
-      const present = new Set((target.attendees ?? []).map(attendeeKey));
-      const added = copies.filter((attendee) => !present.has(attendeeKey(attendee)));
+      const added = newAttendees(target.attendees, copies);
       if (!added.length) {
         results.push({ activity: toActivity(target), added: 0, alreadyThere: copies.length });
         continue;

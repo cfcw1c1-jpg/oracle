@@ -24,6 +24,9 @@ const SCAN_EVERY_MS = 180;
 const RETRY_EVERY_MS = 15000;
 
 const activity = ref(null);
+// { kind: 'event' | 'unlimited', endsAt }: a QR made "until the event ends" stops then.
+const access = ref(null);
+const expired = ref(false);
 const loadError = ref('');
 const isLoading = ref(true);
 
@@ -135,10 +138,15 @@ async function sendWaiting() {
     }
     updateScans(payload.results);
     activity.value = payload.activity;
+    if (payload.access) access.value = payload.access;
     // Feedback for the newest scan in the batch.
     const newest = payload.results.find((result) => result.memberId.toUpperCase() === batch[0].memberId) ?? payload.results[0];
     feedback(newest?.status, newest?.name ?? batch[0].memberId);
   } catch (error) {
+    if (error.status === 410) {
+      expired.value = true;
+      stopCamera();
+    }
     const retryLater = isConnectionProblem(error) || error.status >= 500 || error.status === 409;
     scans.value = scans.value.map((scan) => (ids.has(scan.id)
       ? { ...scan, status: retryLater ? 'waiting' : 'error', detail: retryLater ? null : error.message }
@@ -364,6 +372,7 @@ onMounted(async () => {
     const payload = await response.json().catch(() => null);
     if (!response.ok || !payload?.activity) throw new Error(payload?.error || 'This scanner link is not valid.');
     activity.value = payload.activity;
+    access.value = payload.access ?? null;
     sendWaiting();
   } catch (error) {
     loadError.value = error instanceof TypeError ? 'No internet connection. Connect and reload this page to start.' : error.message;
@@ -399,9 +408,11 @@ onBeforeUnmount(() => {
             <p v-if="activity.activityType" class="muted small">{{ activity.activityType }}<template v-if="activity.areaName || activity.chapter"> · {{ activity.areaName || activity.chapter }}</template></p>
             <p class="row small"><CalendarDays :size="14" />{{ formatWhen(activity.startsAt) }}<template v-if="activity.endsAt"> – {{ formatWhen(activity.endsAt) }}</template></p>
             <p v-if="activity.venue" class="row small"><MapPin :size="14" />{{ activity.venue }}</p>
+            <p v-if="access?.kind === 'event' && access.endsAt" class="row small validity"><Clock :size="14" />This QR code works until {{ formatWhen(access.endsAt) }}, when the event ends.</p>
             <p class="row small strong">{{ activity.attendeeCount }} attendee{{ activity.attendeeCount === 1 ? '' : 's' }} recorded<template v-if="sessionAdded"> · {{ sessionAdded }} added by this scanner</template></p>
           </div>
 
+          <p v-if="expired" class="notice error row small"><AlertTriangle :size="15" />This attendance QR code has expired because the event has ended. Scans can no longer be recorded. Ask the organizer for a QR code with no time limit.</p>
           <p v-if="!online" class="notice warning row small"><AlertTriangle :size="15" />No internet. Keep going: IDs are saved on this device and sent when the connection returns.</p>
           <p v-else-if="waitingCount" class="notice info row small"><RefreshCw :size="15" />Sending {{ waitingCount }} saved scan{{ waitingCount === 1 ? '' : 's' }}…</p>
 
