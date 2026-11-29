@@ -6,6 +6,7 @@ import AppModal from '@/components/AppModal.vue';
 import CreditFooter from '@/components/CreditFooter.vue';
 import OfflineStatus from '@/components/OfflineStatus.vue';
 import EmailReport from '@/components/EmailReport.vue';
+import OgdWaitBanner from '@/components/OgdWaitBanner.vue';
 import OgdStatus from '@/components/OgdStatus.vue';
 import '@/lib/offlineHandlers';
 import { startOutbox } from '@/lib/outbox';
@@ -301,6 +302,7 @@ function openMessagesFromDisclaimer() {
     </template>
 
     <EmailReport />
+    <OgdWaitBanner />
     <div v-if="sessionState.messageToast" class="toast" role="status">
       <button class="toast-open" @click="openToast">
         <strong class="clamp">{{ sessionState.messageToast.name }}</strong>

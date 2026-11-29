@@ -65,6 +65,24 @@ async function claimRun(db, connectionId, userId, cooldownMs) {
   return data.length > 0;
 }
 
+// When a login cannot start yet: how many seconds until it can, and why.
+// 'running': another OGD run on this login is still going (it usually ends
+// within a few minutes; one that died is given up on after STALE_RUN_MS).
+// 'cooldown': the login was used moments ago and logins are spaced out.
+async function busyError(db, row, userId, cooldownMs) {
+  const { data } = await db.from('ogd_chapter_connections').select('status, last_attempt_at').eq('id', row.id).maybeSingle();
+  const now = Date.now();
+  const lastAttempt = data?.last_attempt_at ? new Date(data.last_attempt_at).getTime() : now;
+  const isRunning = data?.status === 'running';
+  const readyAt = isRunning ? lastAttempt + STALE_RUN_MS : lastAttempt + cooldownMs;
+  const retryAfter = Math.max(1, Math.ceil((readyAt - now) / 1000));
+  const whose = row.profile_id === userId ? 'Your OGD login for this chapter' : 'The OGD login used for this chapter';
+  const message = isRunning
+    ? `${whose} is busy with another OGD run. It can be used again when that run finishes (at most ${Math.ceil(retryAfter / 60)} min).`
+    : `${whose} was used moments ago. OGD logins are spaced out; it can be used again in ${retryAfter} second${retryAfter === 1 ? '' : 's'}.`;
+  return new HttpError(429, message, { retryAfter, busyReason: isRunning ? 'running' : 'cooldown', busySince: data?.last_attempt_at ?? null });
+}
+
 // The saved cookies, or null when there are none worth trying.
 export function savedSession(row, areaId, now) {
   if (!row.ogd_session_enc || !row.ogd_session_saved_at) return null;
@@ -244,11 +262,8 @@ export async function runChapterLogin({ db, areaId, userId, afterLogin, recordin
   const storageState = keepSession ? savedSession(row, areaId, startedAt) : null;
   const isFreshSession = Boolean(storageState) && startedAt - new Date(row.ogd_session_saved_at).getTime() < SESSION_TRUSTED_MS;
 
-  if (!(await claimRun(db, row.id, userId, isFreshSession ? SESSION_COOLDOWN_MS : COOLDOWN_MS))) {
-    throw new HttpError(429, row.profile_id === userId
-      ? 'Your OGD login for this chapter was used moments ago. Please wait a minute and try again.'
-      : 'The OGD login used for this chapter was used moments ago. Please wait a minute and try again.');
-  }
+  const cooldownMs = isFreshSession ? SESSION_COOLDOWN_MS : COOLDOWN_MS;
+  if (!(await claimRun(db, row.id, userId, cooldownMs))) throw await busyError(db, row, userId, cooldownMs);
 
   // A login after a rejected session still keeps a minute from the last attempt.
   const notBeforeMs = row.last_attempt_at ? new Date(row.last_attempt_at).getTime() + COOLDOWN_MS : 0;

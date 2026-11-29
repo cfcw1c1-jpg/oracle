@@ -17,9 +17,11 @@ export const SCOPES = {
 };
 
 export class HttpError extends Error {
-  constructor(status, message) {
+  // extra: more fields for the JSON reply (e.g. { retryAfter } with a 429).
+  constructor(status, message, extra = null) {
     super(message);
     this.status = status;
+    this.extra = extra;
   }
 }
 
@@ -29,7 +31,10 @@ export function route(handler) {
     try {
       return Response.json(await handler(request, ...rest));
     } catch (error) {
-      if (error instanceof HttpError) return Response.json({ error: error.message }, { status: error.status });
+      if (error instanceof HttpError) {
+        const headers = error.extra?.retryAfter ? { 'Retry-After': String(error.extra.retryAfter) } : undefined;
+        return Response.json({ ...error.extra, error: error.message }, { status: error.status, headers });
+      }
       console.error('[ogd] request failed:', error?.message);
       return Response.json({ error: 'Something went wrong on the server.' }, { status: 500 });
     }

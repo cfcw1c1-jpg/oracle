@@ -1,6 +1,18 @@
+import { reactive } from 'vue';
 import { supabase } from './supabase';
 
-async function request(path, options = {}) {
+// While an OGD run waits for the chapter's OGD login to be free: the reason
+// ('cooldown' or 'running'), when the next try is, and the message. Shown by
+// OgdWaitBanner; cancel() gives up waiting.
+export const ogdWait = reactive({ active: false, reason: '', message: '', retryAt: 0, attempt: 0, cancel: null });
+
+// OGD runs that find the login busy (429) wait the time the server gives and
+// try again by themselves, up to MAX_WAIT_MS in all. A run still going is
+// checked every RUNNING_POLL_S seconds, since it often ends early.
+const MAX_WAIT_MS = 6 * 60 * 1000;
+const RUNNING_POLL_S = 20;
+
+async function send(path, options) {
   const { data } = await supabase.auth.getSession();
   if (!data.session) throw new Error('Please sign in again.');
   const response = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session.access_token}` } });
@@ -8,9 +20,44 @@ async function request(path, options = {}) {
   if (!response.ok || !payload) {
     const error = new Error(payload?.error || 'The server could not complete this request.');
     error.status = response.status;
+    error.retryAfter = Number(payload?.retryAfter) || null;
+    error.busyReason = payload?.busyReason || '';
     throw error;
   }
   return payload;
+}
+
+function waitFor(seconds, reason, message, attempt) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(done, seconds * 1000);
+    function done() {
+      Object.assign(ogdWait, { active: false, cancel: null });
+      resolve();
+    }
+    Object.assign(ogdWait, {
+      active: true, reason, message, attempt, retryAt: Date.now() + seconds * 1000,
+      cancel: () => {
+        clearTimeout(timer);
+        Object.assign(ogdWait, { active: false, cancel: null });
+        reject(new Error('Stopped waiting for OGD. Try again when it is free.'));
+      },
+    });
+  });
+}
+
+async function request(path, options = {}) {
+  const waits = path.startsWith('/api/ogd/browser') && options.method === 'POST';
+  const startedAt = Date.now();
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await send(path, options);
+    } catch (error) {
+      if (!waits || error.status !== 429 || !error.retryAfter) throw error;
+      const seconds = error.busyReason === 'running' ? Math.min(error.retryAfter, RUNNING_POLL_S) : error.retryAfter + 1;
+      if (Date.now() - startedAt + seconds * 1000 > MAX_WAIT_MS) throw error;
+      await waitFor(seconds, error.busyReason, error.message, attempt);
+    }
+  }
 }
 
 export async function fetchOgdChapters(scope) {
