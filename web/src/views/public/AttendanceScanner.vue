@@ -1,6 +1,6 @@
 <script setup>
-import { AlertTriangle, CalendarDays, Camera, CameraOff, CheckCircle2, Clock, Fingerprint, Link as LinkIcon, MapPin, RefreshCw, SwitchCamera, XCircle } from 'lucide-vue-next';
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { AlertTriangle, CalendarDays, Camera, CameraOff, CheckCircle2, Clock, Fingerprint, Keyboard, Link as LinkIcon, MapPin, QrCode, RefreshCw, SwitchCamera, XCircle } from 'lucide-vue-next';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import LoadingBlock from '@/components/LoadingBlock.vue';
 import PrivacyConsentGate from '@/components/PrivacyConsentGate.vue';
@@ -32,6 +32,20 @@ const isLoading = ref(true);
 const scans = ref([]);
 const flash = ref(null);
 const manualId = ref('');
+const manualInput = ref(null);
+// Two ways to record a member: scan their ID QR code, or type their Member ID.
+const mode = ref('scan');
+
+async function setMode(next) {
+  if (mode.value === next) return;
+  if (next === 'manual') stopCamera();
+  mode.value = next;
+  flash.value = null;
+  if (next === 'manual') {
+    await nextTick();
+    manualInput.value?.focus();
+  }
+}
 const camera = reactive({ state: 'off', error: '', facing: 'environment', canSwitch: false });
 const online = ref(navigator.onLine);
 
@@ -161,6 +175,7 @@ function submitManual() {
   if (!id) return;
   record(id);
   manualId.value = '';
+  manualInput.value?.focus();
 }
 
 function retryScan(scan) {
@@ -387,31 +402,40 @@ onBeforeUnmount(() => {
             <p class="row small strong">{{ activity.attendeeCount }} attendee{{ activity.attendeeCount === 1 ? '' : 's' }} recorded<template v-if="sessionAdded"> · {{ sessionAdded }} added by this scanner</template></p>
           </div>
 
-          <p v-if="!online" class="notice warning row small"><AlertTriangle :size="15" />No internet. Keep scanning: IDs are saved on this device and sent when the connection returns.</p>
+          <p v-if="!online" class="notice warning row small"><AlertTriangle :size="15" />No internet. Keep going: IDs are saved on this device and sent when the connection returns.</p>
           <p v-else-if="waitingCount" class="notice info row small"><RefreshCw :size="15" />Sending {{ waitingCount }} saved scan{{ waitingCount === 1 ? '' : 's' }}…</p>
 
-          <div class="viewer" :class="{ live: camera.state === 'on' }">
-            <video ref="video" muted playsinline autoplay aria-label="Camera view for scanning member QR codes" />
-            <div v-if="camera.state === 'on'" class="frame" aria-hidden="true" />
-            <div v-if="camera.state !== 'on'" class="viewer-idle">
-              <Camera v-if="camera.state !== 'error'" :size="36" />
-              <CameraOff v-else :size="36" />
-              <p v-if="camera.state === 'starting'" class="small">Starting the camera…</p>
-              <p v-else-if="camera.state === 'error'" class="small">{{ camera.error }}</p>
-              <p v-else class="small">Press Start Scanning, then point the camera at a member's ID QR code.</p>
+          <div class="modes" role="tablist" aria-label="How to record attendance">
+            <button role="tab" class="mode" :class="{ active: mode === 'scan' }" :aria-selected="mode === 'scan'" @click="setMode('scan')"><QrCode :size="20" /><span><strong>Scan QR</strong><span class="tiny">Member ID QR code</span></span></button>
+            <button role="tab" class="mode" :class="{ active: mode === 'manual' }" :aria-selected="mode === 'manual'" @click="setMode('manual')"><Keyboard :size="20" /><span><strong>Type ID</strong><span class="tiny">Enter the Member ID</span></span></button>
+          </div>
+
+          <template v-if="mode === 'scan'">
+            <div class="viewer" :class="{ live: camera.state === 'on' }">
+              <video ref="video" muted playsinline autoplay aria-label="Camera view for scanning member QR codes" />
+              <div v-if="camera.state === 'on'" class="frame" aria-hidden="true" />
+              <div v-if="camera.state !== 'on'" class="viewer-idle">
+                <Camera v-if="camera.state !== 'error'" :size="36" />
+                <CameraOff v-else :size="36" />
+                <p v-if="camera.state === 'starting'" class="small">Starting the camera…</p>
+                <p v-else-if="camera.state === 'error'" class="small">{{ camera.error }}</p>
+                <p v-else class="small">Press Start Scanning, then point the camera at a member's ID QR code.</p>
+              </div>
+              <div v-if="flash" class="flash" :class="flash.tone" role="status" aria-live="assertive">{{ flash.text }}</div>
             </div>
-            <div v-if="flash" class="flash" :class="flash.tone" role="status" aria-live="assertive">{{ flash.text }}</div>
-          </div>
 
-          <div class="row row-wrap controls">
-            <button v-if="camera.state !== 'on'" class="btn btn-primary grow" :disabled="camera.state === 'starting'" @click="startCamera"><Camera :size="16" />{{ camera.state === 'error' ? 'Try Again' : 'Start Scanning' }}</button>
-            <button v-else class="btn grow" @click="stopCamera"><CameraOff :size="16" />Stop Camera</button>
-            <button v-if="camera.state === 'on' && camera.canSwitch" class="btn" title="Use the other camera" @click="switchCamera"><SwitchCamera :size="16" />Switch</button>
-          </div>
+            <div class="row row-wrap controls">
+              <button v-if="camera.state !== 'on'" class="btn btn-primary grow" :disabled="camera.state === 'starting'" @click="startCamera"><Camera :size="16" />{{ camera.state === 'error' ? 'Try Again' : 'Start Scanning' }}</button>
+              <button v-else class="btn grow" @click="stopCamera"><CameraOff :size="16" />Stop Camera</button>
+              <button v-if="camera.state === 'on' && camera.canSwitch" class="btn" title="Use the other camera" @click="switchCamera"><SwitchCamera :size="16" />Switch</button>
+            </div>
+          </template>
 
-          <form class="manual" @submit.prevent="submitManual">
-            <label class="field grow"><span class="field-label">Or type a Member ID</span><span class="icon-input"><Fingerprint :size="17" /><input v-model="manualId" class="input" placeholder="e.g. PM-2021-337029" autocapitalize="characters" autocomplete="off" enterkeyhint="send" /></span></label>
-            <button class="btn btn-primary" :disabled="!manualId.trim()">Add</button>
+          <form v-else class="manual stack" @submit.prevent="submitManual">
+            <label class="field"><span class="field-label">Member ID</span><span class="icon-input"><Fingerprint :size="17" /><input ref="manualInput" v-model="manualId" class="input input-lg" placeholder="e.g. PM-2021-337029" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="send" /></span></label>
+            <button class="btn btn-primary btn-block" :disabled="!manualId.trim()">Add to Attendance</button>
+            <p class="muted tiny">Only the Member ID is needed. Press Enter or Add, then type the next one.</p>
+            <div v-if="flash" class="flash static" :class="flash.tone" role="status" aria-live="assertive">{{ flash.text }}</div>
           </form>
 
           <div v-if="scans.length" class="stack list">
@@ -468,8 +492,16 @@ onBeforeUnmount(() => {
 .controls { gap: 8px; }
 .controls .btn { justify-content: center; min-height: 44px; }
 
-.manual { display: flex; gap: 8px; align-items: flex-end; }
-.manual .btn { min-height: 40px; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mode { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface, transparent); color: inherit; text-align: left; cursor: pointer; min-height: 56px; }
+.mode > span { display: flex; flex-direction: column; gap: 2px; }
+.mode .tiny { color: var(--muted); }
+.mode.active { border-color: var(--accent, #2563eb); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #2563eb) 30%, transparent); background: var(--accent-soft); }
+.mode:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; }
+.manual { gap: 10px; }
+.manual .btn { min-height: 44px; justify-content: center; }
+.input-lg { font-size: 18px; min-height: 48px; letter-spacing: 0.02em; }
+.flash.static { position: static; }
 .icon-input { position: relative; display: flex; align-items: center; }
 .icon-input svg { position: absolute; left: 11px; color: var(--muted); }
 .icon-input .input { padding-left: 36px; }

@@ -1061,8 +1061,8 @@ onBeforeUnmount(() => {
         <div class="qr" role="img" :aria-label="`Attendance scanner QR code for ${qrActivity.name}`" v-html="qrImage" />
         <ol class="qr-steps small">
           <li>The person taking attendance scans this QR code with their phone camera (or opens the link on a computer with a camera).</li>
-          <li>The scanner page opens for this activity. They press <strong>Start Scanning</strong>.</li>
-          <li>They scan each member's ID QR code. The member is added to this activity's attendees; only the Member ID is needed.</li>
+          <li>The attendance page opens for this activity with two options: <strong>Scan QR</strong> or <strong>Type ID</strong>.</li>
+          <li>They scan each member's ID QR code, or type the Member ID. The member is added to this activity's attendees; only the Member ID is needed.</li>
         </ol>
       </div>
       <p class="muted tiny">Give this QR code only to the people taking attendance: anyone with it can add members to this activity. Members checking themselves in use the attendance link instead.</p>
