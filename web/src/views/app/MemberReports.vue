@@ -1,9 +1,10 @@
 <script setup>
-import { ArrowLeft, ArrowRight, Cake, Heart } from 'lucide-vue-next';
+import { ArrowLeft, ArrowRight, Cake, Handshake, Heart } from 'lucide-vue-next';
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import MemberAnniversaries from '@/components/MemberAnniversaries.vue';
 import MemberBirthdays from '@/components/MemberBirthdays.vue';
+import OneOnOneReport from '@/components/OneOnOneReport.vue';
 import PageHead from '@/components/PageHead.vue';
 
 // Each report is a card; opening one shows its component below. To add a
@@ -23,6 +24,13 @@ const REPORTS = [
     description: 'Couples celebrating their church wedding anniversary in a chosen month, with the years married. Filter by area and status, then export to CSV or make a greeting image.',
     icon: Heart,
     component: MemberAnniversaries,
+  },
+  {
+    key: 'one-on-one',
+    title: "Leaders' 1-on-1 Summary",
+    description: "Leaders conducting 1-on-1s from OGD's Leaders conducting 1 to 1 Summary Report: each leader's count per month, actual and standard. Choose the year and Services, filter by month, then export or email.",
+    icon: Handshake,
+    component: OneOnOneReport,
   },
 ];
 
@@ -49,7 +57,7 @@ function close() {
       <component :is="openReport.component" />
     </template>
     <template v-else>
-      <PageHead title="Reports" subtitle="Choose a report. Each one is worked out from the members saved in Oracle." />
+      <PageHead title="Reports" subtitle="Choose a report. Birthdays and anniversaries come from the members saved in Oracle; the 1-on-1 summary is read from OGD." />
       <div class="report-grid">
         <button v-for="report in REPORTS" :key="report.key" class="card report-card" @click="open(report.key)">
           <span class="icon-chip"><component :is="report.icon" :size="18" /></span>

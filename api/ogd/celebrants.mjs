@@ -4,7 +4,7 @@ import { authorize, fetchAllRows, HttpError, route } from '../_lib/access.mjs';
 async function oneOnOneReports(request, params) {
   const year = Number(params.get('year'));
   if (!Number.isInteger(year) || year < 2015 || year > 2100) throw new HttpError(400, 'Please choose a year.');
-  const { db, chapters } = await authorize(request, 'celebrants');
+  const { db, chapters } = await authorize(request, 'oneOnOne');
   const [connections, reports] = await Promise.all([
     fetchAllRows(() => db.from('ogd_chapter_connections').select('area_id, gmail_updated_at, ogd_updated_at').order('area_id').order('id')),
     fetchAllRows(() => db.from('ogd_one_on_one_reports')

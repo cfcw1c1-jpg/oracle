@@ -10,6 +10,8 @@ export const SCOPES = {
   sector: { pageKey: 'ogdChapters', credentials: [] },
   reports: { pageKey: 'monthlyPastoralReports', credentials: null },
   celebrants: { pageKey: 'reports', credentials: null },
+  // Leaders' 1-on-1 Summary: a card on the Reports page (Admin, MSG, Chapter Head).
+  oneOnOne: { pageKey: 'memberReports', credentials: null },
   activities: { pageKey: 'activities', credentials: null },
   clp: { pageKey: 'clp', credentials: null },
 };

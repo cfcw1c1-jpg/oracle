@@ -8,7 +8,7 @@ export const POST = route(async (request) => {
   const body = await request.json().catch(() => null);
   if (!body) throw new HttpError(400, 'Invalid request.');
 
-  const { db, userId, chapters } = await authorize(request, 'celebrants');
+  const { db, userId, chapters } = await authorize(request, 'oneOnOne');
   const areaId = Number(body.areaId);
   if (!chapters.some((chapter) => chapter.areaId === areaId)) throw new HttpError(403, 'You cannot manage this chapter.');
   const thisYear = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric' }).format(new Date()));
