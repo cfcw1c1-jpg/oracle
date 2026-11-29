@@ -50,6 +50,9 @@ watch(services, (next) => localStorage.setItem(SERVICES_KEY, JSON.stringify(next
 
 const niceLabel = (text) => String(text).toLowerCase().replace(/\b([a-z])/g, (letter) => letter.toUpperCase()).replace(/\bIm\b/, 'IM').replace(/\bFamin\b/, 'FamIn');
 const readyCount = computed(() => chapters.value.filter((row) => row.isReady).length);
+// One chapter (Chapter Head, MSG): no chapters table, no Generate All.
+const isSingle = computed(() => chapters.value.length <= 1);
+const onlyChapter = computed(() => (chapters.value.length === 1 ? chapters.value[0] : null));
 const isBusy = computed(() => isRunningAll.value || runningIds.value.size > 0);
 
 function toggleService(service) {
@@ -273,11 +276,35 @@ onBeforeUnmount(() => { isActive = false; });
         <p class="muted tiny">The whole year is read. Chapter Head, Household Head and Unit Head are ticked by default.</p>
       </div>
     </div>
-    <button class="btn btn-primary generate-all" :disabled="!readyCount || isBusy || !services.length" @click="generateAll"><RefreshCw :size="14" />{{ isRunningAll ? 'Generating…' : 'Generate All Chapters' }}</button>
+    <!-- A Chapter Head or MSG has one chapter: one Generate button and its status, no chapters table. -->
+    <template v-if="isSingle">
+      <LoadingBlock v-if="loadState.status === 'loading'" />
+      <div v-else-if="loadState.status === 'error'" class="stack">
+        <p class="text-danger">{{ loadState.message }}</p>
+        <div><button class="btn btn-sm" @click="load">Try again</button></div>
+      </div>
+      <p v-else-if="!onlyChapter" class="muted small">No chapter is assigned to your account yet.</p>
+      <div v-else class="single">
+        <button class="btn btn-primary" :disabled="!onlyChapter.isReady || isBusy || !services.length" @click="generateChapter(onlyChapter.areaId)"><RefreshCw :size="14" />{{ isBusy ? 'Generating…' : 'Generate' }}</button>
+        <div class="single-status">
+          <span class="pill" :class="reportStatus(onlyChapter).tone">{{ reportStatus(onlyChapter).label }}</span>
+          <span v-if="onlyChapter.report?.generatedAt" class="muted small">Last generated {{ formatDateTime(onlyChapter.report.generatedAt) }}</span>
+        </div>
+      </div>
+      <template v-if="onlyChapter">
+        <p v-if="!onlyChapter.isReady" class="muted small">Save your Members Portal login and Gmail on OGD Accounts first.</p>
+        <template v-if="onlyChapter.report?.status === 'failed' && !isBusy">
+          <p v-if="FAILURE_MESSAGES[onlyChapter.report.failureCode]" class="small text-danger">{{ FAILURE_MESSAGES[onlyChapter.report.failureCode] }}</p>
+          <p v-if="onlyChapter.report.statusDetail" class="muted tiny detail">{{ onlyChapter.report.statusDetail }}</p>
+        </template>
+        <p v-if="rowErrors[onlyChapter.areaId]" class="small text-danger">{{ rowErrors[onlyChapter.areaId] }}</p>
+      </template>
+    </template>
+    <button v-else class="btn btn-primary generate-all" :disabled="!readyCount || isBusy || !services.length" @click="generateAll"><RefreshCw :size="14" />{{ isRunningAll ? 'Generating…' : 'Generate All Chapters' }}</button>
     <p v-if="!services.length" class="small text-danger">Tick at least one Service.</p>
-    <p v-if="isBusy" class="notice">Each chapter signs in to OGD and opens Reports &gt; 1 to 1 / 2 on 2 Reports &gt; Leaders conducting {{ KIND.ogd }} for {{ year }}, which can take a minute or two. Keep this page open until it finishes.</p>
+    <p v-if="isBusy" class="notice">{{ isSingle ? 'Oracle' : 'Each chapter' }} signs in to OGD and opens Reports &gt; 1 to 1 / 2 on 2 Reports &gt; Leaders conducting {{ KIND.ogd }} for {{ year }}, which can take a minute or two. Keep this page open until it finishes.</p>
 
-    <section class="card">
+    <section v-if="!isSingle" class="card">
       <div class="card-pad section-head"><h2 class="section-title">Chapters</h2></div>
       <div class="card-pad search-pad"><SearchInput v-model="chapterSearch" placeholder="Search sector or chapter..." /></div>
       <LoadingBlock v-if="loadState.status === 'loading'" />
@@ -372,6 +399,8 @@ onBeforeUnmount(() => { isActive = false; });
 .check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
 .check input { width: 16px; height: 16px; accent-color: var(--primary); }
 .generate-all { align-self: flex-start; }
+.single { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.single-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 0; }
 .section-title { font-size: 15px; font-weight: var(--fw-heading); margin: 0; }
 .search-pad { padding-top: 12px; padding-bottom: 12px; }
