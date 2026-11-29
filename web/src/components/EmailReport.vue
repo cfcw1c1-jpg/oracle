@@ -40,11 +40,15 @@ const sizeText = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toF
 const tooBig = computed(() => composing.value && composing.value.blob.size > senders.value.maxBytes);
 const titleFromName = (name) => name.replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 
-async function openCompose() {
+watch(() => reportEmailState.compose, (next) => {
+  if (next) openCompose(next);
+});
+
+async function openCompose(file = offer.value) {
   clearTimeout(hideTimer);
-  composing.value = offer.value;
+  composing.value = file;
   offer.value = null;
-  Object.assign(form, { to: '', cc: '', subject: titleFromName(composing.value.filename), message: '', error: '', sending: false });
+  Object.assign(form, { to: '', cc: '', subject: file.subject || titleFromName(file.filename), message: file.message || '', error: '', sending: false });
   senders.value = { ...senders.value, status: 'loading', error: '' };
   try {
     const result = await fetchEmailSenders();
@@ -102,7 +106,7 @@ async function send() {
     <template v-if="offer">
       <Mail :size="16" class="mail-bar-icon" />
       <span class="mail-bar-text"><strong>{{ offer.filename }}</strong> downloaded.</span>
-      <button class="btn btn-sm btn-primary" @click="openCompose"><Send :size="13" />Email it</button>
+      <button class="btn btn-sm btn-primary" @click="openCompose()"><Send :size="13" />Email it</button>
       <button class="mail-bar-close" aria-label="Dismiss" @click="offer = null"><X :size="15" /></button>
     </template>
     <template v-else>
@@ -112,7 +116,7 @@ async function send() {
     </template>
   </div>
 
-  <AppModal v-if="composing" title="Email Report" :subtitle="`${composing.filename} · ${sizeText(composing.blob.size)}`" :width="520" :locked="form.sending" @close="composing = null">
+  <AppModal v-if="composing" :title="composing.subject && composing.filename.endsWith('.png') ? 'Email QR Code' : 'Email Report'" :subtitle="`${composing.filename} · ${sizeText(composing.blob.size)}`" :width="520" :locked="form.sending" @close="composing = null">
     <div v-if="senders.status === 'loading'" class="muted small">Checking your Gmail…</div>
     <div v-else-if="senders.status === 'error'" class="stack">
       <p class="small text-danger">{{ senders.error }}</p>

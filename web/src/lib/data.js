@@ -65,7 +65,13 @@ export function exportCsv(filename, columns, rows) {
 
 // Every export goes through downloadBlob; once a file is downloaded, the app
 // offers to email it too (EmailReport.vue, shown while signed in).
-export const reportEmailState = reactive({ offer: null });
+export const reportEmailState = reactive({ offer: null, compose: null });
+
+// Opens the Email Report form straight away for a file (no download first).
+// subject and message fill the form; the person can still change them.
+export function emailFile(blob, filename, { subject = '', message = '' } = {}) {
+  reportEmailState.compose = { blob, filename, subject, message, at: Date.now() };
+}
 
 export function downloadBlob(blob, filename) {
   reportEmailState.offer = { blob, filename, at: Date.now() };

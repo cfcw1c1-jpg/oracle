@@ -1,5 +1,5 @@
 <script setup>
-import { CalendarPlus, Check, Copy, CopyPlus, Users, Download, ExternalLink, Pencil, QrCode, RefreshCw, Send, Trash2, UserPlus, X } from 'lucide-vue-next';
+import { CalendarPlus, Check, Copy, CopyPlus, Users, Download, ExternalLink, Mail, Pencil, QrCode, RefreshCw, Send, Trash2, UserPlus, X } from 'lucide-vue-next';
 import { computed, markRaw, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import AppModal from '@/components/AppModal.vue';
 import DataTable from '@/components/DataTable.vue';
@@ -7,7 +7,7 @@ import LoadingBlock from '@/components/LoadingBlock.vue';
 import PageHead from '@/components/PageHead.vue';
 import PushProgress from '@/components/PushProgress.vue';
 import SearchInput from '@/components/SearchInput.vue';
-import { confirmAction, exportCsv, formatDateTime } from '@/lib/data';
+import { confirmAction, downloadBlob, emailFile, exportCsv, formatDateTime } from '@/lib/data';
 import {
   copyActivityAttendees, deleteActivity, FAILURE_MESSAGES, fetchActivities, fetchActivityMembers, fetchActivityProgress, pushActivity, pushActivityAttendees, readActivityForm, saveActivity, syncActivities, updateActivityAttendees,
 } from '@/lib/ogdApi';
@@ -239,18 +239,28 @@ function qrCaption(activity) {
   return [activity.name, day].filter(Boolean).join(' · ');
 }
 
+const qrFileName = (activity) => `attendance-qr-${String(activity.name).replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || activity.id}.png`;
+
+// Downloading also offers "Email it" (EmailReport.vue).
 async function downloadScannerQr(activity) {
   isSavingQr.value = true;
   try {
-    const blob = await qrPng(scannerLink(activity), `Attendance: ${qrCaption(activity)}`);
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `attendance-qr-${String(activity.name).replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || activity.id}.png`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadBlob(await qrPng(scannerLink(activity), `Attendance: ${qrCaption(activity)}`), qrFileName(activity));
+  } finally {
+    isSavingQr.value = false;
+  }
+}
+
+// Emails the QR image to the people taking attendance, with the scanner link
+// in the message for those reading it on the phone they would scan with.
+async function emailScannerQr(activity) {
+  isSavingQr.value = true;
+  try {
+    const caption = qrCaption(activity);
+    emailFile(await qrPng(scannerLink(activity), `Attendance: ${caption}`), qrFileName(activity), {
+      subject: `Attendance scanner QR: ${caption}`,
+      message: `Hi,\n\nYou are taking attendance for ${caption}. Scan the attached QR code with your phone camera (or open the link below), then scan each member's ID QR code or type their Member ID.\n\n${scannerLink(activity)}\n\nPlease keep this QR code and link to the people taking attendance: anyone with them can add members to this activity.`,
+    });
   } finally {
     isSavingQr.value = false;
   }
@@ -990,6 +1000,7 @@ onBeforeUnmount(() => {
                 <span class="small grow">QR code for the person taking attendance: they scan it, then scan members' ID QR codes.</span>
                 <button class="btn btn-sm btn-primary" @click="qrActivity = row"><QrCode :size="13" />Show QR</button>
                 <button class="btn btn-sm" :disabled="isSavingQr" @click="downloadScannerQr(row)"><Download :size="13" />Download</button>
+                <button class="btn btn-sm" :disabled="isSavingQr" @click="emailScannerQr(row)"><Mail :size="13" />Email</button>
               </div>
               <div v-if="row.ogdUrl" class="link-row">
                 <span class="muted tiny label">OGD link</span>
@@ -1069,6 +1080,7 @@ onBeforeUnmount(() => {
       <template #footer>
         <button class="btn" @click="copy(scannerLink(qrActivity), 'scan-link')"><component :is="copied === 'scan-link' ? Check : Copy" :size="14" />{{ copied === 'scan-link' ? 'Copied' : 'Copy Link' }}</button>
         <a class="btn" :href="scannerLink(qrActivity)" target="_blank" rel="noopener"><ExternalLink :size="14" />Open Scanner</a>
+        <button class="btn" :disabled="isSavingQr" @click="emailScannerQr(qrActivity)"><Mail :size="14" />Email QR</button>
         <button class="btn btn-primary" :disabled="isSavingQr" @click="downloadScannerQr(qrActivity)"><Download :size="14" />Download QR</button>
       </template>
     </AppModal>
@@ -1085,6 +1097,7 @@ onBeforeUnmount(() => {
           <span class="muted tiny label">Attendance scanner</span>
           <span class="small grow">QR code for the person taking attendance.</span>
           <button class="btn btn-sm" @click="qrActivity = savedActivity"><QrCode :size="13" />Show QR</button>
+          <button class="btn btn-sm" :disabled="isSavingQr" @click="emailScannerQr(savedActivity)"><Mail :size="13" />Email</button>
         </div>
         <div v-if="savedActivity.ogdUrl" class="link-row">
           <span class="muted tiny label">OGD link</span>
