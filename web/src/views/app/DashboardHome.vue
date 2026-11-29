@@ -206,19 +206,19 @@ onBeforeUnmount(() => clearInterval(clockTimer));
     </article>
 
 
-    <section class="grid dash-stats">
+    <section class="grid dash-stats" aria-label="At a glance">
       <StatCard label="Total Active Members" :value="totalMembers" :icon="Users" />
       <StatCard label="CLP Training Batches" :value="clpTrainings.length" :icon="GraduationCap" />
       <StatCard label="PFO Avg. Completion" :value="`${overallPfoAvg.toFixed(1)}%`" :icon="Activity" />
     </section>
 
     <section class="grid grid-2">
-      <article class="card card-pad">
+      <article class="card card-pad dash-card tone-violet">
         <h2 class="card-title mb">Member Status Overview</h2>
         <DonutChart :segments="statusSegments" v-bind="donutCenter(statusSegments)" />
       </article>
 
-      <article class="card card-pad stack">
+      <article class="card card-pad stack dash-card tone-green">
         <h2 class="card-title">Formation Stage Progress</h2>
         <div v-for="stage in stageProgress" :key="stage.key" class="progress" :style="{ '--stage': stage.color }">
           <div class="row row-between"><span>{{ stage.label }}</span><strong class="progress-num">{{ stage.avgPercent.toFixed(0) }}%</strong></div>
@@ -227,20 +227,20 @@ onBeforeUnmount(() => clearInterval(clockTimer));
         <button class="btn btn-primary view-report" @click="router.push('/pfoStats')">View Full Report <ChevronRight :size="14" /></button>
       </article>
 
-      <article class="card card-pad">
+      <article class="card card-pad dash-card tone-amber">
         <h2 class="card-title mb">Pastoral Service Breakdown</h2>
         <DonutChart :segments="pastoralSegments" v-bind="donutCenter(pastoralSegments)" />
         <p v-if="!pastoralSegments.length" class="muted small">No active members yet.</p>
       </article>
 
-      <article class="card card-pad stack">
+      <article class="card card-pad stack dash-card tone-red">
         <h2 class="card-title">{{ trainingList.upcoming ? 'Upcoming CLP Trainings' : 'Previous CLP Trainings' }}</h2>
         <p v-if="!trainingList.rows.length" class="muted small">No training batches scheduled yet.</p>
         <div v-for="training in trainingList.rows" :key="training.id" class="agenda">
           <span class="agenda-dot" />
           <div class="grow">
-            <p class="strong clamp">{{ training.venue }}</p>
-            <p class="muted small">{{ formatShortDate(training.start_date) }} – {{ formatShortDate(training.end_date) }}</p>
+            <p class="strong clamp agenda-venue">{{ training.venue }}</p>
+            <p class="muted small agenda-when"><span class="agenda-label">Dates</span><span class="agenda-colon">:</span><span>{{ formatShortDate(training.start_date) }} – {{ formatShortDate(training.end_date) }}</span></p>
           </div>
         </div>
       </article>
@@ -269,6 +269,7 @@ onBeforeUnmount(() => clearInterval(clockTimer));
 .gospel { font-size: 14px; line-height: 1.7; color: var(--ink-2); white-space: pre-line; }
 .agenda { display: flex; align-items: flex-start; gap: 11px; }
 .agenda-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-top: 6px; flex: none; }
+.agenda-label, .agenda-colon { display: none; }
 
 /* Phones keep the navy hero and coloured stage bars. */
 @media (max-width: 767.98px) {
@@ -278,14 +279,34 @@ onBeforeUnmount(() => clearInterval(clockTimer));
   .hero-mark { background: rgba(255, 255, 255, 0.12); }
   .gospel-card { padding: 16px; }
   .gospel-cite { order: 3; }
-  .dash-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .bar-fill { background: var(--stage); }
   .progress-num { color: var(--stage); }
-  .dash-stats :deep(.stat) { padding: 12px; }
-  .dash-stats :deep(.stat-value) { font-size: 20px; }
-  /* Three narrow cards: the icon goes above the label so the label has the full width. */
-  .dash-stats :deep(.stat > .row) { flex-direction: column-reverse; align-items: flex-start; gap: 8px; }
-  .dash-stats :deep(.stat-label) { font-size: 11.5px; line-height: 1.3; }
-  .dash-stats :deep(.icon-chip) { width: 28px; height: 28px; border-radius: 9px; }
+
+  /* Cards like the list cards: white, rounded, a coloured bar on the left,
+     the title over a divider, details as "Label : value" lines. */
+  .tone-violet { --tone: #a855f7; } .tone-green { --tone: #22c55e; } .tone-amber { --tone: #f59e0b; } .tone-red { --tone: #ef4444; }
+  .dash-card, .gospel-card { border: 0; border-radius: 14px; padding: 14px 16px 16px 20px; box-shadow: inset 5px 0 0 var(--tone, var(--primary)), 0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 18px rgba(15, 23, 42, 0.06); }
+  .gospel-card { border-left: 0; --tone: var(--primary); }
+  .dash-card > .card-title { margin: 0 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); font-size: 16px; font-weight: 600; }
+  .dash-card.stack > .card-title { margin-bottom: 0; }
+  .progress { font-size: 14px; color: var(--ink); }
+  .view-report { align-self: stretch; min-height: 42px; }
+
+  /* The three numbers: one "At a glance" card, a line each. */
+  .dash-stats { display: block; position: relative; padding: 14px 16px 8px 20px; background: var(--surface); border-radius: 14px; box-shadow: inset 5px 0 0 #3b82f6, 0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 18px rgba(15, 23, 42, 0.06); }
+  .dash-stats::before { content: 'At a glance'; display: block; margin-bottom: 4px; padding-bottom: 10px; border-bottom: 1px solid var(--line); font-size: 16px; font-weight: 600; color: var(--ink); }
+  .dash-stats :deep(.stat) { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; column-gap: 10px; padding: 10px 0; border: 0; border-bottom: 1px dashed var(--line); border-radius: 0; box-shadow: none; background: none; transform: none; }
+  .dash-stats :deep(.stat:last-child) { border-bottom: 0; }
+  .dash-stats :deep(.stat > .row) { display: contents; }
+  .dash-stats :deep(.icon-chip) { grid-column: 1; grid-row: 1; width: 30px; height: 30px; border-radius: 9px; }
+  .dash-stats :deep(.stat-label) { grid-column: 2; grid-row: 1; font-size: 14px; line-height: 1.35; color: var(--ink-2); font-weight: 500; }
+  .dash-stats :deep(.stat-value) { grid-column: 3; grid-row: 1; margin: 0; font-size: 20px; font-weight: 600; color: var(--ink); }
+
+  /* CLP trainings: the venue in full, then "Dates : …". */
+  .agenda-venue { white-space: normal; overflow: visible; overflow-wrap: anywhere; font-size: 14px; }
+  .agenda-when { display: grid; grid-template-columns: 52px auto minmax(0, 1fr); gap: 8px; margin-top: 2px; font-size: 13.5px; color: var(--ink); }
+  .agenda-label, .agenda-colon { display: inline; color: var(--muted); font-weight: 600; font-size: 13px; }
+  .agenda + .agenda { padding-top: 10px; border-top: 1px dashed var(--line); }
+  .agenda-dot { background: var(--tone); }
 }
 </style>
