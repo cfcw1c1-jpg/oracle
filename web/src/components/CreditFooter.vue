@@ -4,7 +4,7 @@
 
 <template>
   <footer class="credit">
-    <span>Developed and Donated by</span>
+    <span>Developed by</span>
     <a href="https://defyne.solutions/" target="_blank" rel="noopener" aria-label="Defyne Corporation (opens in a new tab)">
       <img src="/defyne-logo.png" alt="Defyne Corporation" width="84" height="26" />
     </a>
