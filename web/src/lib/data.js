@@ -1,3 +1,4 @@
+import { reactive } from 'vue';
 import { supabase } from './supabase';
 
 const PAGE_SIZE = 1000;
@@ -62,7 +63,12 @@ export function exportCsv(filename, columns, rows) {
   downloadBlob(new Blob([[header, ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8;' }), filename.endsWith('.csv') ? filename : `${filename}.csv`);
 }
 
+// Every export goes through downloadBlob; once a file is downloaded, the app
+// offers to email it too (EmailReport.vue, shown while signed in).
+export const reportEmailState = reactive({ offer: null });
+
 export function downloadBlob(blob, filename) {
+  reportEmailState.offer = { blob, filename, at: Date.now() };
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

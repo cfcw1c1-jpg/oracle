@@ -145,3 +145,13 @@ export async function fetchClpSyncStatus() {
 export function syncClps(areaId) {
   return request('/api/ogd/browser?task=sync-clp', { method: 'POST', body: JSON.stringify({ areaId }) });
 }
+
+// Reports by email: the caller's own Gmail senders (saved on OGD Accounts),
+// and sending an exported file from one of them.
+export function fetchEmailSenders() {
+  return request('/api/email-report');
+}
+
+export function sendReportEmail(values) {
+  return request('/api/email-report', { method: 'POST', body: JSON.stringify(values) });
+}

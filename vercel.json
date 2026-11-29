@@ -19,6 +19,10 @@
       "destination": "/api/ogd/browser?task=push-changes"
     },
     {
+      "source": "/api/email-report",
+      "destination": "/api/ogd/reports?action=email"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
