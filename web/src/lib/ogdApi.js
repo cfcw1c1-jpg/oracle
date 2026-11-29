@@ -66,8 +66,9 @@ export function generateCelebrants(values) {
 }
 
 // Leaders' 1-on-1 summary (OGD's "Leaders conducting 1 to 1 Summary Report").
-export function fetchOneOnOne(year) {
-  return request(`/api/ogd/celebrants?report=one-on-one&year=${encodeURIComponent(year)}`);
+// kind: 'one-on-one' or 'two-on-two' (Leaders conducting 2 on 2 Summary Report).
+export function fetchOneOnOne(year, kind = 'one-on-one') {
+  return request(`/api/ogd/celebrants?report=one-on-one&kind=${encodeURIComponent(kind)}&year=${encodeURIComponent(year)}`);
 }
 
 export function generateOneOnOne(values) {
@@ -143,9 +144,9 @@ export const FAILURE_MESSAGES = {
   activity_save_failed: 'OGD did not save the new activity.',
   activity_attendees_unexpected: 'Signed in, but could not add every attendee in OGD.',
   clp_page_unexpected: 'Signed in, but could not read the Evangelization (CLP) page in OGD.',
-  one_on_one_link_missing: 'Signed in, but could not find Reports > 1 to 1 / 2 on 2 Reports > Leaders conducting 1 to 1 Summary Report in OGD.',
-  one_on_one_form_unexpected: 'Signed in, but could not fill in the Leaders conducting 1 to 1 form.',
-  one_on_one_result_unexpected: 'Signed in, but could not read the Leaders conducting 1 to 1 table.',
+  one_on_one_link_missing: 'Signed in, but could not find the report under Reports > 1 to 1 / 2 on 2 Reports in OGD.',
+  one_on_one_form_unexpected: 'Signed in, but could not fill in the Leaders conducting report form.',
+  one_on_one_result_unexpected: 'Signed in, but could not read the Leaders conducting report table.',
 };
 
 // CLP Maintenance: the caller's chapters with their OGD readiness and last CLP sync.

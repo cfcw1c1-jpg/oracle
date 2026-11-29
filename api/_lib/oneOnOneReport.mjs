@@ -33,7 +33,11 @@ export class OneOnOneFailure extends Error {
   }
 }
 
-const REPORT_LINK = /leaders\s+conducting\s+(1|one)\s*(to|-)\s*(1|one)\b/i;
+// The two reports share the page, the form and the table.
+export const REPORT_KINDS = {
+  'one-on-one': { link: /leaders\s+conducting\s+(1|one)\s*(to|-|on)\s*(1|one)\b/i, name: 'Leaders conducting 1 to 1 Summary Report' },
+  'two-on-two': { link: /leaders\s+conducting\s+(2|two)\s*(on|to|-)\s*(2|two)\b/i, name: 'Leaders conducting 2 on 2 Summary Report' },
+};
 const GROUP_LINK = /\b1\s*to\s*1\b.*\b2\s*on\s*2\b/i;
 const REPORTS_TAB = /^reports$/i;
 
@@ -76,7 +80,8 @@ async function waitForForm(page, year, timeoutMs) {
 // From OGD's signed-in page to the report form, one hop at a time: the
 // report link when it is on screen, else the "1 to 1 / 2 on 2" page, else the
 // Reports tab.
-async function openForm(page, year) {
+async function openForm(page, year, kind) {
+  const { link: REPORT_LINK, name } = REPORT_KINDS[kind];
   const trail = [];
   for (let hop = 0; hop < 5; hop += 1) {
     const snapshots = await snapshotAll(page);
@@ -85,7 +90,7 @@ async function openForm(page, year) {
     const next = findLink(snapshots, REPORT_LINK) ?? findLink(snapshots, GROUP_LINK)
       ?? (trail.includes('reports') ? null : findLink(snapshots, REPORTS_TAB));
     if (!next) {
-      throw new OneOnOneFailure('one_on_one_link_missing', `Could not find the way to "Leaders conducting 1 to 1 Summary Report" (went: ${trail.join(' > ') || 'nowhere'}). Links seen: ${describeLinks(snapshots)}`);
+      throw new OneOnOneFailure('one_on_one_link_missing', `Could not find the way to "${name}" (went: ${trail.join(' > ') || 'nowhere'}). Links seen: ${describeLinks(snapshots)}`);
     }
     trail.push(REPORTS_TAB.test(next.link.text) ? 'reports' : next.link.text);
     await followLink(page, next);
@@ -180,9 +185,9 @@ async function waitForResults(pages, deadline) {
 
 // Run on OGD's signed-in page. Resolves to { headers, records } or throws a
 // OneOnOneFailure describing what was on the page.
-export function createOneOnOneReport(year, services = DEFAULT_ONE_ON_ONE_SERVICES) {
+export function createOneOnOneReport(year, services = DEFAULT_ONE_ON_ONE_SERVICES, kind = 'one-on-one') {
   return async function generateOneOnOne(homePage) {
-    const form = await openForm(homePage, year);
+    const form = await openForm(homePage, year, kind);
     const button = await fillForm(form, year, services);
     const { page, frame } = form;
     const context = page.context();

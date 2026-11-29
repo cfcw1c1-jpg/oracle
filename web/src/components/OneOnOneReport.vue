@@ -11,10 +11,17 @@ import SearchInput from '@/components/SearchInput.vue';
 import { exportCsv, formatDateTime } from '@/lib/data';
 import { FAILURE_MESSAGES, fetchOneOnOne, generateOneOnOne } from '@/lib/ogdApi';
 
+// kind: 'one-on-one' (default) or 'two-on-two'. Both come from the same OGD
+// page, form and table; only the report link differs.
+const props = defineProps({ kind: { type: String, default: 'one-on-one' } });
+const KIND = props.kind === 'two-on-two'
+  ? { short: '2-on-2', ogd: '2 on 2', file: 'two-on-two' }
+  : { short: '1-on-1', ogd: '1 to 1', file: 'one-on-one' };
+
 const CONCURRENT_RUNS = 2;
 const SERVICES = ['AREA DIRECTOR', 'CHAPTER HEAD', 'CLUSTER HEAD', 'IM COUNTRY HEAD', 'FAMIN HOUSEHOLD HEAD', 'HOUSEHOLD HEAD', 'SECTOR HEAD', 'UNIT HEAD', 'GOVERNANCE TEAM', 'MISSION CORE'];
 const DEFAULT_SERVICES = ['CHAPTER HEAD', 'HOUSEHOLD HEAD', 'UNIT HEAD'];
-const SERVICES_KEY = 'oracle-one-on-one-services';
+const SERVICES_KEY = `oracle-${KIND.file}-services`;
 const thisYear = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric' }).format(new Date()));
 const YEARS = [thisYear, thisYear - 1, thisYear - 2];
 
@@ -180,7 +187,7 @@ const summary = computed(() => {
 async function load() {
   const token = ++loadToken;
   try {
-    const result = await fetchOneOnOne(year.value);
+    const result = await fetchOneOnOne(year.value, props.kind);
     if (token !== loadToken || !isActive) return;
     chapters.value = result.chapters;
     Object.assign(loadState, { status: 'success', message: '' });
@@ -202,7 +209,7 @@ async function generateChapter(areaId) {
   setRunning(areaId, true);
   rowErrors.value = { ...rowErrors.value, [areaId]: null };
   try {
-    await generateOneOnOne({ areaId, year: year.value, services: services.value });
+    await generateOneOnOne({ areaId, year: year.value, services: services.value, kind: props.kind });
   } catch (error) {
     if (isActive) rowErrors.value = { ...rowErrors.value, [areaId]: error.message };
   } finally {
@@ -235,7 +242,7 @@ function handleExport() {
     ...(standardHeader.value && isWholeYear.value ? [{ key: '_met', label: 'Met Standard', value: metLabel }] : []),
   ];
   const suffix = isWholeYear.value ? '' : `-${MONTH_KEYS.filter((key) => pickedMonths.value.has(key)).join('-').toLowerCase()}`;
-  exportCsv(`leaders-one-on-one-summary-${year.value}${suffix}`, columns, sortedLeaders.value);
+  exportCsv(`leaders-${KIND.file}-summary-${year.value}${suffix}`, columns, sortedLeaders.value);
 }
 
 watch(year, () => {
@@ -268,7 +275,7 @@ onBeforeUnmount(() => { isActive = false; });
     </div>
     <button class="btn btn-primary generate-all" :disabled="!readyCount || isBusy || !services.length" @click="generateAll"><RefreshCw :size="14" />{{ isRunningAll ? 'Generating…' : 'Generate All Chapters' }}</button>
     <p v-if="!services.length" class="small text-danger">Tick at least one Service.</p>
-    <p v-if="isBusy" class="notice">Each chapter signs in to OGD and opens Reports &gt; 1 to 1 / 2 on 2 Reports &gt; Leaders conducting 1 to 1 for {{ year }}, which can take a minute or two. Keep this page open until it finishes.</p>
+    <p v-if="isBusy" class="notice">Each chapter signs in to OGD and opens Reports &gt; 1 to 1 / 2 on 2 Reports &gt; Leaders conducting {{ KIND.ogd }} for {{ year }}, which can take a minute or two. Keep this page open until it finishes.</p>
 
     <section class="card">
       <div class="card-pad section-head"><h2 class="section-title">Chapters</h2></div>
@@ -303,12 +310,12 @@ onBeforeUnmount(() => { isActive = false; });
 
     <section v-if="loadState.status === 'success'" class="card">
       <div class="card-pad section-head">
-        <h2 class="section-title">Leaders Conducting 1-on-1s · {{ periodLabel }} ({{ leaders.length }})</h2>
+        <h2 class="section-title">Leaders Conducting {{ KIND.short }}s · {{ periodLabel }} ({{ leaders.length }})</h2>
         <button class="btn btn-sm" :disabled="!visibleLeaders.length" @click="handleExport"><Download :size="14" />Export</button>
       </div>
       <div v-if="leaders.length" class="card-pad summary">
         <div><span class="muted small">Leaders</span><strong>{{ summary.leaders }}</strong></div>
-        <div><span class="muted small">Actual 1-on-1s{{ isWholeYear ? '' : ' (months shown)' }}</span><strong>{{ summary.actual }}</strong></div>
+        <div><span class="muted small">Actual {{ KIND.short }}s{{ isWholeYear ? '' : ' (months shown)' }}</span><strong>{{ summary.actual }}</strong></div>
         <div v-if="summary.standard !== null"><span class="muted small">Standard</span><strong>{{ summary.standard }}</strong></div>
         <div v-if="summary.percent !== null"><span class="muted small">Actual vs Standard</span><strong>{{ summary.percent }}%</strong></div>
         <div v-if="summary.met !== null"><span class="muted small">Met the standard</span><strong>{{ summary.met }} of {{ summary.leaders }}</strong></div>

@@ -1,5 +1,5 @@
 <script setup>
-import { ArrowLeft, ArrowRight, Cake, Handshake, Heart } from 'lucide-vue-next';
+import { ArrowLeft, ArrowRight, Cake, Handshake, Heart, UsersRound } from 'lucide-vue-next';
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import MemberAnniversaries from '@/components/MemberAnniversaries.vue';
@@ -8,7 +8,7 @@ import OneOnOneReport from '@/components/OneOnOneReport.vue';
 import PageHead from '@/components/PageHead.vue';
 
 // Each report is a card; opening one shows its component below. To add a
-// report, add an entry here with its component. The open report is kept in
+// report, add an entry here with its component (and any props). The open report is kept in
 // the URL (?report=key) so Back and refresh work.
 const REPORTS = [
   {
@@ -32,6 +32,14 @@ const REPORTS = [
     icon: Handshake,
     component: OneOnOneReport,
   },
+  {
+    key: 'two-on-two',
+    title: "Leaders' 2-on-2 Summary",
+    description: "Leaders conducting 2-on-2s from OGD's Leaders conducting 2 on 2 Summary Report: each leader's count per month, actual and standard. Choose the year and Services, filter by month, then export or email.",
+    icon: UsersRound,
+    component: OneOnOneReport,
+    props: { kind: 'two-on-two' },
+  },
 ];
 
 const route = useRoute();
@@ -54,10 +62,10 @@ function close() {
     <template v-if="openReport">
       <div><button class="link-btn" @click="close"><ArrowLeft :size="14" />All reports</button></div>
       <PageHead :title="openReport.title" :subtitle="openReport.description" />
-      <component :is="openReport.component" />
+      <component :is="openReport.component" :key="openReport.key" v-bind="openReport.props ?? {}" />
     </template>
     <template v-else>
-      <PageHead title="Reports" subtitle="Choose a report. Birthdays and anniversaries come from the members saved in Oracle; the 1-on-1 summary is read from OGD." />
+      <PageHead title="Reports" subtitle="Choose a report. Birthdays and anniversaries come from the members saved in Oracle; the 1-on-1 and 2-on-2 summaries are read from OGD." />
       <div class="report-grid">
         <button v-for="report in REPORTS" :key="report.key" class="card report-card" @click="open(report.key)">
           <span class="icon-chip"><component :is="report.icon" :size="18" /></span>
