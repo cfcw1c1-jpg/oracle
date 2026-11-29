@@ -900,6 +900,7 @@ onBeforeUnmount(() => {
       <div class="presets">
         <button v-for="preset in PRESETS" :key="preset.label" class="btn btn-sm" :disabled="isBusy" @click="applyPreset(preset)">{{ preset.label }}</button>
       </div>
+      <p v-if="isBusy" class="muted small busy-note">Dates are locked while syncing from OGD. They unlock when it finishes.</p>
     </div>
     <p class="muted small range-note">Showing activities that start from {{ range.from }} until {{ range.to }}. Sync from OGD reads the same range.</p>
 
@@ -1349,6 +1350,13 @@ onBeforeUnmount(() => {
 .offline-note { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; padding: 10px 14px; border-radius: var(--radius-md, 10px); background: color-mix(in srgb, #f59e0b 16%, transparent); font-size: 13px; }
 .controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
 .date { width: 170px; max-width: 100%; }
+.busy-note { flex-basis: 100%; margin: -4px 0 0; }
+/* Phones: From and Until side by side in two equal columns, presets below. */
+@media (max-width: 767.98px) {
+  .controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: end; }
+  .date { width: auto; min-width: 0; }
+  .presets, .busy-note { grid-column: 1 / -1; }
+}
 .presets { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 2px; }
 .range-note { margin: -4px 0 0; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 0; }
