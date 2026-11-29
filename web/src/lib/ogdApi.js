@@ -65,6 +65,15 @@ export function generateCelebrants(values) {
   return request('/api/ogd/browser?task=celebrants', { method: 'POST', body: JSON.stringify(values) });
 }
 
+// Leaders' 1-on-1 summary (OGD's "Leaders conducting 1 to 1 Summary Report").
+export function fetchOneOnOne(year) {
+  return request(`/api/ogd/celebrants?report=one-on-one&year=${encodeURIComponent(year)}`);
+}
+
+export function generateOneOnOne(values) {
+  return request('/api/ogd/browser?task=one-on-one', { method: 'POST', body: JSON.stringify(values) });
+}
+
 export function fetchActivities(from, to) {
   return request(`/api/ogd/activities?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
 }
@@ -134,6 +143,9 @@ export const FAILURE_MESSAGES = {
   activity_save_failed: 'OGD did not save the new activity.',
   activity_attendees_unexpected: 'Signed in, but could not add every attendee in OGD.',
   clp_page_unexpected: 'Signed in, but could not read the Evangelization (CLP) page in OGD.',
+  one_on_one_link_missing: 'Signed in, but could not find Reports > 1 to 1 / 2 on 2 Reports > Leaders conducting 1 to 1 Summary Report in OGD.',
+  one_on_one_form_unexpected: 'Signed in, but could not fill in the Leaders conducting 1 to 1 form.',
+  one_on_one_result_unexpected: 'Signed in, but could not read the Leaders conducting 1 to 1 table.',
 };
 
 // CLP Maintenance: the caller's chapters with their OGD readiness and last CLP sync.

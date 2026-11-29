@@ -115,7 +115,7 @@ function snapshotFrame(frame) {
   });
 }
 
-async function snapshotAll(page) {
+export async function snapshotAll(page) {
   const snapshots = [];
   for (const frame of page.frames()) {
     const snapshot = await snapshotFrame(frame).catch(() => null);
@@ -124,7 +124,7 @@ async function snapshotAll(page) {
   return snapshots;
 }
 
-function describe(snapshots) {
+export function describe(snapshots) {
   const parts = [];
   for (const { snapshot } of snapshots) {
     const lists = snapshot.checkboxLists.map((list) => `[${list.heading || list.key}: ${list.items.map((item) => item.label || item.id).slice(0, 25).join(', ')}]`);
@@ -141,7 +141,7 @@ function describe(snapshots) {
   return parts.join(' || ') || 'The page could not be read.';
 }
 
-function describeLinks(snapshots) {
+export function describeLinks(snapshots) {
   const texts = new Set();
   snapshots.forEach(({ snapshot }) => snapshot.links.forEach((link) => texts.add(link.text)));
   return [...texts].slice(0, 60).join(', ');
@@ -180,7 +180,7 @@ function reportLinks(snapshots, kind) {
 
 // Clicks one link. A hidden menu entry with a real address is opened by going
 // to that address instead.
-async function followLink(page, { frame, link }) {
+export async function followLink(page, { frame, link }) {
   const loaded = page.waitForEvent('load', { timeout: NAVIGATION_TIMEOUT_MS }).catch(() => null);
   const element = frame.locator(`[data-oracle-link="${link.index}"]`);
   const href = link.href;
@@ -273,14 +273,14 @@ async function reloadForm(page) {
   return result.form;
 }
 
-function locatorFor(frame, item) {
+export function locatorFor(frame, item) {
   if (item.id) return frame.locator(`[id="${item.id}"]`);
   return frame.locator(`[name="${item.name}"]`);
 }
 
 // Selects an option by script so OGD's own change handler (and any postback
 // it starts) runs, then waits for the page to settle.
-async function chooseOption(page, frame, select, option) {
+export async function chooseOption(page, frame, select, option) {
   const loaded = page.waitForEvent('load', { timeout: 3000 }).catch(() => null);
   await locatorFor(frame, select).selectOption(option.value);
   await loaded;
@@ -289,7 +289,7 @@ async function chooseOption(page, frame, select, option) {
 
 // Clicks a checkbox or radio by script, which fires the same handlers a real
 // click does and works when OGD styles the box out of view.
-async function setChecked(page, frame, item, checked) {
+export async function setChecked(page, frame, item, checked) {
   const loaded = page.waitForEvent('load', { timeout: CLICK_SETTLE_MS * 3 }).catch(() => null);
   const changed = await locatorFor(frame, item).evaluate((el, want) => {
     if (el.checked === want) return false;

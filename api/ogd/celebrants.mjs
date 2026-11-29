@@ -1,7 +1,39 @@
 import { authorize, fetchAllRows, HttpError, route } from '../_lib/access.mjs';
 
+// ?report=one-on-one&year=2026: the saved Leaders' 1-on-1 summaries for a year.
+async function oneOnOneReports(request, params) {
+  const year = Number(params.get('year'));
+  if (!Number.isInteger(year) || year < 2015 || year > 2100) throw new HttpError(400, 'Please choose a year.');
+  const { db, chapters } = await authorize(request, 'celebrants');
+  const [connections, reports] = await Promise.all([
+    fetchAllRows(() => db.from('ogd_chapter_connections').select('area_id, gmail_updated_at, ogd_updated_at').order('area_id').order('id')),
+    fetchAllRows(() => db.from('ogd_one_on_one_reports')
+      .select('area_id, services, status, headers, records, failure_code, status_detail, generated_at').eq('report_year', year).order('area_id'))
+      .catch((error) => {
+        // Until 20261129020000_ogd_one_on_one_reports.sql runs.
+        if (error?.code === 'PGRST205' || error?.code === '42P01') throw new HttpError(503, 'The Leaders\' 1-on-1 report is not set up yet: its database table still needs to be created (supabase/migrations/20261129020000_ogd_one_on_one_reports.sql).');
+        throw error;
+      }),
+  ]);
+  const ready = new Set(connections.filter((row) => row.gmail_updated_at && row.ogd_updated_at).map((row) => row.area_id));
+  const byArea = new Map(reports.map((row) => [row.area_id, row]));
+  return {
+    year,
+    chapters: chapters.map((chapter) => {
+      const row = byArea.get(chapter.areaId);
+      return {
+        ...chapter,
+        isReady: ready.has(chapter.areaId),
+        report: row ? { status: row.status, services: row.services, headers: row.headers, records: row.records, failureCode: row.failure_code, statusDetail: row.status_detail, generatedAt: row.generated_at } : null,
+      };
+    }),
+  };
+}
+
 // The saved celebrant lists for one month, for every chapter the caller can see.
 export const GET = route(async (request) => {
+  const params = new URL(request.url).searchParams;
+  if (params.get('report') === 'one-on-one') return oneOnOneReports(request, params);
   const month = Number(new URL(request.url).searchParams.get('month'));
   if (!Number.isInteger(month) || month < 1 || month > 12) throw new HttpError(400, 'Please choose a month.');
   const { db, chapters } = await authorize(request, 'celebrants');

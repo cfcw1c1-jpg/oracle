@@ -1,5 +1,6 @@
 import { POST as celebrants } from '../_lib/tasks/celebrants.mjs';
 import { POST as checkReport } from '../_lib/tasks/check-report.mjs';
+import { POST as oneOnOne } from '../_lib/tasks/one-on-one.mjs';
 import { POST as pushActivity } from '../_lib/tasks/push-activity.mjs';
 import { POST as pushAttendees } from '../_lib/tasks/push-attendees.mjs';
 import { POST as pushChanges } from '../_lib/tasks/push-changes.mjs';
@@ -17,6 +18,7 @@ import { POST as testLogin } from '../_lib/tasks/test-login.mjs';
 const TASKS = {
   celebrants,
   'check-report': checkReport,
+  'one-on-one': oneOnOne,
   'push-activity': pushActivity,
   'push-attendees': pushAttendees,
   'push-changes': pushChanges,
