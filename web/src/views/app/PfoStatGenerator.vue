@@ -376,24 +376,24 @@ watch(areaFilter, loadSnapshots, { immediate: true });
           <div><span class="muted small">No change</span><strong>{{ comparison.unchanged }}</strong></div>
         </div>
         <div class="compare-scroll">
-          <table class="compare-table">
+          <table class="compare-table mcards">
             <thead><tr><th>Training</th><th>Snapshot</th><th>Now</th><th>Change</th></tr></thead>
             <tbody v-for="stage in comparison.stages" :key="stage.key" :style="{ '--stage': stage.color }">
               <tr class="compare-stage"><th colspan="4"><span class="stage-dot" />{{ stage.label }}</th></tr>
               <tr v-for="row in stage.rows" :key="row.code">
-                <td data-label="Training"><span class="strong">{{ row.name }}</span> <span class="muted small">{{ row.code }}</span></td>
-                <td data-label="Snapshot">
+                <td class="mc-title"><span class="strong">{{ row.name }}</span> <span class="muted small">{{ row.code }}</span></td>
+                <td data-label="Snapshot"><span class="mc-v">
                   <template v-if="row.before"><b>{{ row.before.percent.toFixed(1) }}%</b><span class="muted tiny">{{ creditText(row.before.count) }} / {{ row.before.total }}</span></template>
                   <span v-else class="muted small">Not tracked</span>
-                </td>
-                <td data-label="Now">
+                </span></td>
+                <td data-label="Now"><span class="mc-v">
                   <template v-if="row.now"><b>{{ row.now.percent.toFixed(1) }}%</b><span class="muted tiny">{{ creditText(row.now.count) }} / {{ row.now.total }}</span></template>
                   <span v-else class="muted small">Not tracked</span>
-                </td>
-                <td data-label="Change" :class="changeTone(row.change)">
+                </span></td>
+                <td data-label="Change" :class="changeTone(row.change)"><span class="mc-v">
                   <template v-if="row.change !== null"><b>{{ row.change > 0.05 ? '▲' : row.change < -0.05 ? '▼' : '—' }} {{ signed(row.change, 1) }} pts</b><span class="tiny">{{ signed(row.countChange, Number.isInteger(row.countChange) ? 0 : 1) }} members</span></template>
                   <span v-else class="muted small">—</span>
-                </td>
+                </span></td>
               </tr>
             </tbody>
           </table>
@@ -488,13 +488,16 @@ watch(areaFilter, loadSnapshots, { immediate: true });
 @media (max-width: 767.98px) {
   .compare-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .compare-summary > div:first-child { grid-column: 1 / -1; }
-  .compare-table thead { display: none; }
-  .compare-table tr:not(.compare-stage) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 8px 12px; border-bottom: 1px solid var(--line); }
-  .compare-table td { border: 0; padding: 2px 0; text-align: right; }
-  .compare-table td:first-child { grid-column: 1 / -1; text-align: left; margin-bottom: 4px; }
-  .compare-table td:not(:first-child) { text-align: left; white-space: normal; }
-  .compare-table td:not(:first-child)::before { content: attr(data-label); display: block; font-size: 10.5px; color: var(--muted); }
-  .compare-stage, .compare-stage th { display: block; }
+  .compare-scroll { border: 0; padding: 0; }
+  .compare-table tbody { margin-bottom: 12px; }
+  .compare-table tr { --accent: var(--stage); }
+  .compare-table tr.compare-stage { display: block; margin: 0 0 8px; padding: 0; border: 0; background: none; box-shadow: none; }
+  .compare-table tr.compare-stage::before { content: none; }
+  .compare-stage th { display: block; border-radius: 10px; font-size: 13px; }
+  .compare-table td .tiny { display: inline; margin: 0 0 0 6px; font-size: 12.5px; }
+  .compare-table td.text-success .mc-v { color: var(--success); }
+  .compare-table td.text-danger .mc-v { color: var(--danger); }
+  .compare-table td.muted .mc-v { color: var(--muted); }
   .stage-dot { background: var(--stage); }
   .track-pct { color: var(--stage); }
 }

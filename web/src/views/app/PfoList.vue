@@ -1,5 +1,5 @@
 <script setup>
-import { Check, ChevronLeft, ChevronRight } from 'lucide-vue-next';
+import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-vue-next';
 import { computed, onMounted, ref, watch } from 'vue';
 import LoadingBlock from '@/components/LoadingBlock.vue';
 import MultiSelect from '@/components/MultiSelect.vue';
@@ -41,6 +41,26 @@ const pageRows = computed(() => filteredRows.value.slice((page.value - 1) * page
 watch([search, areaFilter, selectedMemberIds, pageSize], () => {
   page.value = 1;
 });
+
+// Phones: one card per member, the trainings in folding groups.
+const TRAINING_GROUPS = GROUPED_HEADERS.map((group) => ({ name: group.name, columns: TRAINING_COLUMNS.filter((column) => column.group === group.name) }));
+const openGroups = ref(new Set());
+
+function groupKey(row, group) {
+  return `${row.MemberIDNo}|${group.name}`;
+}
+
+function toggleGroup(row, group) {
+  const next = new Set(openGroups.value);
+  const key = groupKey(row, group);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  openGroups.value = next;
+}
+
+function doneCount(row, columns = TRAINING_COLUMNS) {
+  return columns.filter((column) => isChecked(row[column.id])).length;
+}
 
 function displayName(row) {
   return row.members ? `${row.members.Lastname}, ${row.members.Firstname}` : `ID: ${row.MemberIDNo}`;
@@ -97,7 +117,35 @@ onMounted(async () => {
     </div>
 
     <section class="card matrix-card">
-      <div class="matrix">
+      <div v-if="!isWide" class="pfo-cards">
+        <article v-for="(row, index) in pageRows" :key="row.MemberIDNo" class="pfo-card" :class="`tone-${index % 4}`">
+          <header class="pfo-head">
+            <h3 class="pfo-name">{{ displayName(row) }}</h3>
+            <p class="pfo-line"><span>ID Number</span><span>:</span><span>{{ row.MemberIDNo }}</span></p>
+            <p class="pfo-line"><span>Area</span><span>:</span><span>{{ row.members?.AreaName || '—' }}</span></p>
+            <p class="pfo-line"><span>Completed</span><span>:</span><span><b>{{ doneCount(row) }}</b> of {{ TRAINING_COLUMNS.length }} trainings</span></p>
+          </header>
+          <section v-for="group in TRAINING_GROUPS" :key="group.name" class="pfo-group" :class="{ open: openGroups.has(groupKey(row, group)) }">
+            <button class="pfo-group-btn" :aria-expanded="openGroups.has(groupKey(row, group))" @click="toggleGroup(row, group)">
+              <span class="pfo-group-name">{{ group.name }}</span>
+              <span class="pfo-count" :class="{ full: doneCount(row, group.columns) === group.columns.length, none: !doneCount(row, group.columns) }">{{ doneCount(row, group.columns) }}/{{ group.columns.length }}</span>
+              <ChevronDown :size="16" class="pfo-chev" />
+            </button>
+            <ul v-if="openGroups.has(groupKey(row, group))" class="pfo-list">
+              <li v-for="column in group.columns" :key="column.id" class="pfo-item">
+                <span class="pfo-label"><b>{{ column.label }}</b> {{ parseTrainingName(column.id) && parseTrainingName(column.id) !== column.label ? parseTrainingName(column.id) : '' }}</span>
+                <span class="pfo-colon">:</span>
+                <button class="tick" :class="{ on: isChecked(row[column.id]) }" :aria-label="`${column.label}, ${displayName(row)}`" :aria-pressed="isChecked(row[column.id])" @click="toggleCell(row, column.id)">
+                  <Check v-if="isChecked(row[column.id])" :size="13" />
+                </button>
+                <span class="pfo-state" :class="{ done: isChecked(row[column.id]) }">{{ isChecked(row[column.id]) ? 'Done' : 'Not yet' }}</span>
+              </li>
+            </ul>
+          </section>
+        </article>
+        <p v-if="!filteredRows.length" class="empty">No tracking profiles matched your search and filters.</p>
+      </div>
+      <div v-else class="matrix">
         <table>
           <thead>
             <tr class="groups">
@@ -167,7 +215,30 @@ thead .sticky { z-index: 5; }
 .tick.on { background: var(--primary); border-color: var(--primary); }
 .foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .select.sm { width: auto; padding: 4px 8px; font-size: 12px; }
-@media (max-width: 767.98px) {
-  .name { width: 150px; min-width: 150px; max-width: 150px; border-right: 1px solid var(--line); }
-}
+/* Phones: member cards. */
+.pfo-cards { display: grid; gap: 12px; padding: 12px; background: var(--surface-soft); }
+.pfo-card { position: relative; padding: 14px 16px 10px 20px; background: var(--surface); border-radius: 14px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 18px rgba(15, 23, 42, 0.06); overflow: hidden; }
+.pfo-card::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--tone); }
+.tone-0 { --tone: #a855f7; } .tone-1 { --tone: #22c55e; } .tone-2 { --tone: #f59e0b; } .tone-3 { --tone: #ef4444; }
+.pfo-head { display: grid; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.pfo-name { margin: 0 0 4px; font-size: 16px; font-weight: 600; color: var(--ink); line-height: 1.3; overflow-wrap: anywhere; }
+.pfo-line { display: grid; grid-template-columns: minmax(92px, 36%) auto minmax(0, 1fr); gap: 8px; margin: 0; font-size: 14px; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; }
+.pfo-line > span:not(:last-child) { color: var(--muted); font-size: 13px; font-weight: 600; }
+.pfo-group { border-bottom: 1px solid var(--line); }
+.pfo-group:last-child { border-bottom: 0; }
+.pfo-group-btn { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 8px 0; border: 0; background: none; text-align: left; color: var(--ink); font-size: 14px; font-weight: 600; }
+.pfo-group-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pfo-count { flex: none; padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--link); font-size: 12px; font-weight: 600; }
+.pfo-count.full { background: var(--success-soft, #dcfce7); color: var(--success, #15803d); }
+.pfo-count.none { background: var(--surface-soft); color: var(--muted); }
+.pfo-chev { flex: none; color: var(--muted); transition: transform 0.2s; }
+.pfo-group.open .pfo-chev { transform: rotate(180deg); }
+.pfo-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 4px; }
+.pfo-item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto 56px; align-items: center; gap: 8px; min-height: 40px; padding: 4px 0; font-size: 13.5px; line-height: 1.4; color: var(--ink); }
+.pfo-label { min-width: 0; overflow-wrap: anywhere; }
+.pfo-label b { font-weight: 600; margin-right: 4px; }
+.pfo-colon { color: var(--muted); font-weight: 600; }
+.pfo-item .tick { width: 30px; height: 30px; }
+.pfo-state { font-size: 12.5px; color: var(--muted); }
+.pfo-state.done { color: var(--success, #15803d); font-weight: 600; }
 </style>
