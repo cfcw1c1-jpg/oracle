@@ -1,5 +1,5 @@
 <script setup>
-import { CalendarPlus, Check, Copy, CopyPlus, Users, Download, ExternalLink, Mail, Pencil, QrCode, RefreshCw, Send, Trash2, UserPlus, X } from 'lucide-vue-next';
+import { CalendarPlus, Check, Copy, CopyPlus, Users, Download, ExternalLink, Link2, Mail, Pencil, QrCode, RefreshCw, Send, Trash2, UserPlus, X } from 'lucide-vue-next';
 import { computed, markRaw, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import AppModal from '@/components/AppModal.vue';
 import DataTable from '@/components/DataTable.vue';
@@ -989,26 +989,39 @@ onBeforeUnmount(() => {
               <div v-if="row.syncedAt"><span class="muted tiny">Read from OGD</span><p>{{ formatDateTime(row.syncedAt) }}</p></div>
             </div>
 
-            <div class="links stack">
-              <div class="link-row">
-                <span class="muted tiny label">Attendance link</span>
-                <code class="url">{{ attendanceLink(row) }}</code>
-                <button class="btn btn-sm" @click="copy(attendanceLink(row), `a${row.id}`)"><component :is="copied === `a${row.id}` ? Check : Copy" :size="13" />{{ copied === `a${row.id}` ? 'Copied' : 'Copy' }}</button>
-              </div>
-              <div v-if="row.scanKey" class="link-row">
-                <span class="muted tiny label">Attendance scanner</span>
-                <span class="small grow">QR code for the person taking attendance: they scan it, then scan members' ID QR codes.</span>
-                <button class="btn btn-sm btn-primary" @click="qrActivity = row"><QrCode :size="13" />Show QR</button>
-                <button class="btn btn-sm" :disabled="isSavingQr" @click="downloadScannerQr(row)"><Download :size="13" />Download</button>
-                <button class="btn btn-sm" :disabled="isSavingQr" @click="emailScannerQr(row)"><Mail :size="13" />Email</button>
-              </div>
-              <div v-if="row.ogdUrl" class="link-row">
-                <span class="muted tiny label">OGD link</span>
-                <code class="url">{{ row.ogdUrl }}</code>
-                <button class="btn btn-sm" @click="copy(row.ogdUrl, `o${row.id}`)"><component :is="copied === `o${row.id}` ? Check : Copy" :size="13" />{{ copied === `o${row.id}` ? 'Copied' : 'Copy' }}</button>
-                <a class="btn btn-sm" :href="row.ogdUrl" target="_blank" rel="noopener"><ExternalLink :size="13" />Open</a>
-              </div>
-              <p class="muted tiny">Members open the attendance link, enter their Member ID and last name, and are added below. OGD links need the chapter's Members Portal login.</p>
+            <div class="links">
+              <section class="lk">
+                <div class="lk-head">
+                  <span class="lk-icon"><Link2 :size="16" /></span>
+                  <div class="lk-text"><p class="lk-title">Attendance link</p><p class="lk-sub">For members: they open it, enter their Member ID and last name, and are added.</p></div>
+                </div>
+                <code class="lk-url">{{ attendanceLink(row) }}</code>
+                <div class="lk-actions">
+                  <button class="btn btn-sm" @click="copy(attendanceLink(row), `a${row.id}`)"><component :is="copied === `a${row.id}` ? Check : Copy" :size="13" />{{ copied === `a${row.id}` ? 'Copied' : 'Copy Link' }}</button>
+                </div>
+              </section>
+              <section v-if="row.scanKey" class="lk">
+                <div class="lk-head">
+                  <span class="lk-icon scan"><QrCode :size="16" /></span>
+                  <div class="lk-text"><p class="lk-title">Attendance scanner</p><p class="lk-sub">For the person taking attendance: they scan this QR, then scan members' ID QR codes or type their Member ID.</p></div>
+                </div>
+                <div class="lk-actions">
+                  <button class="btn btn-sm btn-primary" @click="qrActivity = row"><QrCode :size="13" />Show QR</button>
+                  <button class="btn btn-sm" :disabled="isSavingQr" @click="downloadScannerQr(row)"><Download :size="13" />Download</button>
+                  <button class="btn btn-sm" :disabled="isSavingQr" @click="emailScannerQr(row)"><Mail :size="13" />Email</button>
+                </div>
+              </section>
+              <section v-if="row.ogdUrl" class="lk">
+                <div class="lk-head">
+                  <span class="lk-icon ogd"><ExternalLink :size="16" /></span>
+                  <div class="lk-text"><p class="lk-title">OGD link</p><p class="lk-sub">This activity in OGD. Opening it needs the chapter's Members Portal login.</p></div>
+                </div>
+                <code class="lk-url">{{ row.ogdUrl }}</code>
+                <div class="lk-actions">
+                  <button class="btn btn-sm" @click="copy(row.ogdUrl, `o${row.id}`)"><component :is="copied === `o${row.id}` ? Check : Copy" :size="13" />{{ copied === `o${row.id}` ? 'Copied' : 'Copy Link' }}</button>
+                  <a class="btn btn-sm" :href="row.ogdUrl" target="_blank" rel="noopener"><ExternalLink :size="13" />Open</a>
+                </div>
+              </section>
             </div>
 
             <div v-if="row.source === 'oracle'" class="stack">
@@ -1088,22 +1101,39 @@ onBeforeUnmount(() => {
     <AppModal v-if="editor.open" :title="editor.saved ? 'Activity saved' : (editor.form.id ? 'Edit Activity' : (editor.copiedFrom ? 'Duplicate Activity' : 'New Activity'))" :width="720" :locked="editor.saving" @close="editor.open = false">
       <div v-if="savedActivity" class="stack">
         <p><span class="strong">{{ savedActivity.name }}</span> · {{ formatWhen(savedActivity.startsAt) }}</p>
-        <div class="link-row">
-          <span class="muted tiny label">Attendance link</span>
-          <code class="url">{{ attendanceLink(savedActivity) }}</code>
-          <button class="btn btn-sm" @click="copy(attendanceLink(savedActivity), 'saved-a')"><component :is="copied === 'saved-a' ? Check : Copy" :size="13" />{{ copied === 'saved-a' ? 'Copied' : 'Copy' }}</button>
-        </div>
-        <div v-if="savedActivity.scanKey" class="link-row">
-          <span class="muted tiny label">Attendance scanner</span>
-          <span class="small grow">QR code for the person taking attendance.</span>
-          <button class="btn btn-sm" @click="qrActivity = savedActivity"><QrCode :size="13" />Show QR</button>
-          <button class="btn btn-sm" :disabled="isSavingQr" @click="emailScannerQr(savedActivity)"><Mail :size="13" />Email</button>
-        </div>
-        <div v-if="savedActivity.ogdUrl" class="link-row">
-          <span class="muted tiny label">OGD link</span>
-          <code class="url">{{ savedActivity.ogdUrl }}</code>
-          <button class="btn btn-sm" @click="copy(savedActivity.ogdUrl, 'saved-o')"><component :is="copied === 'saved-o' ? Check : Copy" :size="13" />{{ copied === 'saved-o' ? 'Copied' : 'Copy' }}</button>
-        </div>
+        <div class="links">
+            <section class="lk">
+              <div class="lk-head">
+                <span class="lk-icon"><Link2 :size="16" /></span>
+                <div class="lk-text"><p class="lk-title">Attendance link</p><p class="lk-sub">For members: they open it, enter their Member ID and last name, and are added.</p></div>
+              </div>
+              <code class="lk-url">{{ attendanceLink(savedActivity) }}</code>
+              <div class="lk-actions">
+                <button class="btn btn-sm" @click="copy(attendanceLink(savedActivity), 'saved-a')"><component :is="copied === 'saved-a' ? Check : Copy" :size="13" />{{ copied === 'saved-a' ? 'Copied' : 'Copy Link' }}</button>
+              </div>
+            </section>
+            <section v-if="savedActivity.scanKey" class="lk">
+              <div class="lk-head">
+                <span class="lk-icon scan"><QrCode :size="16" /></span>
+                <div class="lk-text"><p class="lk-title">Attendance scanner</p><p class="lk-sub">For the person taking attendance: they scan this QR, then scan members' ID QR codes or type their Member ID.</p></div>
+              </div>
+              <div class="lk-actions">
+                <button class="btn btn-sm btn-primary" @click="qrActivity = savedActivity"><QrCode :size="13" />Show QR</button>
+                <button class="btn btn-sm" :disabled="isSavingQr" @click="emailScannerQr(savedActivity)"><Mail :size="13" />Email</button>
+              </div>
+            </section>
+            <section v-if="savedActivity.ogdUrl" class="lk">
+              <div class="lk-head">
+                <span class="lk-icon ogd"><ExternalLink :size="16" /></span>
+                <div class="lk-text"><p class="lk-title">OGD link</p><p class="lk-sub">This activity in OGD. Opening it needs the chapter's Members Portal login.</p></div>
+              </div>
+              <code class="lk-url">{{ savedActivity.ogdUrl }}</code>
+              <div class="lk-actions">
+                <button class="btn btn-sm" @click="copy(savedActivity.ogdUrl, 'saved-o')"><component :is="copied === 'saved-o' ? Check : Copy" :size="13" />{{ copied === 'saved-o' ? 'Copied' : 'Copy Link' }}</button>
+                <a class="btn btn-sm" :href="savedActivity.ogdUrl" target="_blank" rel="noopener"><ExternalLink :size="13" />Open</a>
+              </div>
+            </section>
+          </div>
         <PushProgress v-if="pushingIds.has(savedActivity.id) && progressOf('activity', savedActivity)" :view="progressOf('activity', savedActivity)" note="Creating the activity in OGD. Keep this open." />
         <PushProgress v-if="sendingIds.has(savedActivity.id) && progressOf('attendees', savedActivity)" :view="progressOf('attendees', savedActivity)" note="Created in OGD. Now adding its attendees there; you can close this, it keeps going while this page is open." />
         <p v-else-if="savedActivity.pushStatus === 'pushed'" class="small text-success">Created in OGD. {{ savedActivity.pushDetail }}</p>
@@ -1297,9 +1327,18 @@ onBeforeUnmount(() => {
 .expanded { padding: 12px 4px; text-align: left; cursor: default; }
 .detail-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 16px; }
 .detail-grid p { margin: 2px 0 0; word-break: break-word; }
-.links { padding: 10px 12px; background: var(--accent-soft); border-radius: var(--radius-sm); gap: 6px; }
-.link-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.link-row .label { min-width: 100px; }
+.links { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 10px; }
+.lk { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.lk-head { display: flex; align-items: flex-start; gap: 10px; }
+.lk-icon { flex: none; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--primary); }
+.lk-icon.scan { background: color-mix(in srgb, #16a34a 14%, transparent); color: #15803d; }
+.lk-icon.ogd { background: color-mix(in srgb, #d97706 14%, transparent); color: #b45309; }
+.lk-text { min-width: 0; }
+.lk-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
+.lk-sub { margin: 2px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.lk-url { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 10px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; line-height: 1.45; color: var(--ink-2); }
+.lk-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+.lk-actions .btn { flex: 1 1 calc(33% - 8px); min-width: 96px; justify-content: center; min-height: 38px; }
 .url { flex: 1 1 240px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; padding: 4px 8px; background: var(--surface); border-radius: 6px; }
 .table-scroll { overflow-x: auto; }
 .mini { width: 100%; border-collapse: collapse; font-size: 13px; }
