@@ -870,8 +870,32 @@ function niceLabel(label) {
   return text.toLowerCase().replace(/\b([a-z])/g, (letter) => letter.toUpperCase()).replace(/\b(Ogd|Clp|Cfc|Id|Msg|Hold|Sold|Sfc|Kfc|Yfc)\b/g, (word) => word.toUpperCase());
 }
 
+// OGD's "Attendees" checkboxes: which roles the activity is open to. OGD
+// returns each ticked role as its own detail ("UNIT HEAD": "Yes"); they are
+// shown together as one set of ticked boxes, in OGD's order.
+const ATTENDEE_ROLES = [
+  'AREA DIRECTOR', 'CHAPTER HEAD', 'CHAPTER LEADER', 'CLUSTER HEAD', 'CLUSTER LEADER', 'IM COUNTRY HEAD',
+  'FAMIN HOUSEHOLD HEAD', 'FAMIN HOUSEHOLD LEADER', 'HOUSEHOLD HEAD', 'HOUSEHOLD LEADER', 'MEMBER',
+  'SECTOR HEAD', 'SECTOR LEADER', 'UNIT HEAD', 'UNIT LEADER',
+];
+const ROLE_SET = new Set(ATTENDEE_ROLES);
+const isRole = (label) => ROLE_SET.has(String(label).trim().toUpperCase());
+const isRoleList = (value) => Array.isArray(value) && value.length > 0 && value.every(isRole);
+
 function detailEntries(activity) {
-  return Object.entries(activity.details ?? {}).filter(([, value]) => value);
+  return Object.entries(activity.details ?? {}).filter(([label, value]) => value && !isRole(label));
+}
+function fieldEntries(activity) {
+  return Object.entries(activity.ogdFields ?? {}).filter(([, value]) => !isRoleList(value));
+}
+// null when OGD gave no roles for this activity.
+function attendeeRoles(activity) {
+  const ticked = new Set();
+  for (const [label, value] of Object.entries(activity.details ?? {})) {
+    if (isRole(label) && /^(yes|true|1|on|checked)$/i.test(String(value).trim())) ticked.add(label.trim().toUpperCase());
+  }
+  for (const value of Object.values(activity.ogdFields ?? {})) if (isRoleList(value)) value.forEach((role) => ticked.add(String(role).trim().toUpperCase()));
+  return ticked.size ? ticked : null;
 }
 
 onMounted(() => {
@@ -1017,10 +1041,19 @@ onBeforeUnmount(() => {
             <div class="detail-grid">
               <div><span class="muted tiny">Chapter</span><p>{{ chapterById.get(row.areaId)?.chapter ?? '—' }}</p></div>
               <div v-if="row.description"><span class="muted tiny">Description</span><p>{{ row.description }}</p></div>
-              <div v-for="[label, value] in Object.entries(row.ogdFields ?? {})" :key="`f-${label}`"><span class="muted tiny">{{ niceLabel(baseTitle(label)) }}</span><p>{{ Array.isArray(value) ? (value.length ? value.join(', ') : 'None (open to all)') : (value === true ? 'Yes' : value === false ? 'No' : value) }}</p></div>
+              <div v-for="[label, value] in fieldEntries(row)" :key="`f-${label}`"><span class="muted tiny">{{ niceLabel(baseTitle(label)) }}</span><p>{{ Array.isArray(value) ? (value.length ? value.join(', ') : 'None (open to all)') : (value === true ? 'Yes' : value === false ? 'No' : value) }}</p></div>
               <div v-for="[label, value] in detailEntries(row)" :key="label"><span class="muted tiny">{{ niceLabel(label) }}</span><p>{{ value }}</p></div>
               <div v-if="row.syncedAt"><span class="muted tiny">Read from OGD</span><p>{{ formatDateTime(row.syncedAt) }}</p></div>
             </div>
+            <section v-if="attendeeRoles(row)" class="roles" aria-label="Who can attend">
+              <p class="roles-title">Attendees <span class="muted">· {{ attendeeRoles(row).size }} of {{ ATTENDEE_ROLES.length }} roles</span></p>
+              <div class="roles-grid">
+                <div v-for="role in ATTENDEE_ROLES" :key="role" class="role" :class="{ on: attendeeRoles(row).has(role) }" role="checkbox" :aria-checked="attendeeRoles(row).has(role)" aria-readonly="true">
+                  <span class="box"><Check v-if="attendeeRoles(row).has(role)" :size="12" :stroke-width="3" /></span>
+                  <span>{{ niceLabel(role) }}</span>
+                </div>
+              </div>
+            </section>
 
             <div class="links">
               <section class="lk">
@@ -1382,6 +1415,14 @@ onBeforeUnmount(() => {
 .expanded { padding: 12px 4px; text-align: left; cursor: default; }
 .detail-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 16px; }
 .detail-grid p { margin: 2px 0 0; word-break: break-word; }
+.roles { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.roles-title { margin: 0 0 10px; font-size: 13.5px; font-weight: 600; color: var(--ink); }
+.roles-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 16px; }
+.role { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.3; color: var(--muted); }
+.role.on { color: var(--ink); font-weight: 500; }
+.role .box { flex: none; width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid var(--line); background: var(--surface); display: grid; place-items: center; color: #fff; }
+.role.on .box { background: var(--primary); border-color: var(--primary); }
+@media (max-width: 767.98px) { .roles-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 12px; } }
 /* Phones: one compact "Label : value" line per detail, like the cards. */
 @media (max-width: 767.98px) {
   .detail-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
