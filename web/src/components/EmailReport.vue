@@ -1,17 +1,16 @@
 <script setup>
-// After any report is exported (CSV, Excel, text, image), a bar offers to email
-// that file. It is sent from the person's own Gmail saved on OGD Accounts.
-import { Mail, Send, X } from 'lucide-vue-next';
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+// Every export (CSV, Excel, text, image) first asks: Download here, or Email.
+// Emails are sent from the person's own Gmail saved on OGD Accounts.
+import { Download, FileText, Mail, Send, X } from 'lucide-vue-next';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import AppModal from '@/components/AppModal.vue';
-import { reportEmailState } from '@/lib/data';
+import { reportEmailState, saveBlob } from '@/lib/data';
 import { fetchEmailSenders, sendReportEmail } from '@/lib/ogdApi';
 import { canView } from '@/stores/session';
 
-const OFFER_MS = 20000;
 const RECENT_KEY = 'oracle-report-recipients';
 
-const offer = ref(null);
+const choice = ref(null);
 const composing = ref(null);
 const senders = ref({ status: 'idle', list: [], maxBytes: 3 * 1024 * 1024, error: '' });
 const form = reactive({ from: '', to: '', cc: '', subject: '', message: '', error: '', sending: false });
@@ -27,14 +26,24 @@ function readRecent() {
   }
 }
 
-watch(() => reportEmailState.offer, (next) => {
-  if (!next) return;
-  offer.value = next;
-  sent.value = '';
+onMounted(() => { reportEmailState.mounted += 1; });
+onBeforeUnmount(() => {
+  reportEmailState.mounted -= 1;
   clearTimeout(hideTimer);
-  hideTimer = setTimeout(() => { offer.value = null; }, OFFER_MS);
 });
-onBeforeUnmount(() => clearTimeout(hideTimer));
+
+watch(() => reportEmailState.choice, (next) => {
+  if (!next) return;
+  choice.value = next;
+  sent.value = '';
+});
+
+function downloadHere() {
+  saveBlob(choice.value.blob, choice.value.filename);
+  choice.value = null;
+}
+
+const kindOf = (name) => ({ csv: 'CSV spreadsheet', xlsx: 'Excel workbook', txt: 'Text file', png: 'Image', jpg: 'Image', pdf: 'PDF' })[name.split('.').pop()?.toLowerCase()] ?? 'File';
 
 const sizeText = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 const tooBig = computed(() => composing.value && composing.value.blob.size > senders.value.maxBytes);
@@ -44,10 +53,10 @@ watch(() => reportEmailState.compose, (next) => {
   if (next) openCompose(next);
 });
 
-async function openCompose(file = offer.value) {
+async function openCompose(file = choice.value) {
   clearTimeout(hideTimer);
   composing.value = file;
-  offer.value = null;
+  choice.value = null;
   Object.assign(form, { to: '', cc: '', subject: file.subject || titleFromName(file.filename), message: file.message || '', error: '', sending: false });
   senders.value = { ...senders.value, status: 'loading', error: '' };
   try {
@@ -102,19 +111,25 @@ async function send() {
 </script>
 
 <template>
-  <div v-if="offer || sent" class="mail-bar" role="status">
-    <template v-if="offer">
-      <Mail :size="16" class="mail-bar-icon" />
-      <span class="mail-bar-text"><strong>{{ offer.filename }}</strong> downloaded.</span>
-      <button class="btn btn-sm btn-primary" @click="openCompose()"><Send :size="13" />Email it</button>
-      <button class="mail-bar-close" aria-label="Dismiss" @click="offer = null"><X :size="15" /></button>
-    </template>
-    <template v-else>
-      <Mail :size="16" class="mail-bar-icon" />
-      <span class="mail-bar-text">{{ sent }}</span>
-      <button class="mail-bar-close" aria-label="Dismiss" @click="sent = ''"><X :size="15" /></button>
-    </template>
+  <div v-if="sent" class="mail-bar" role="status">
+    <Mail :size="16" class="mail-bar-icon" />
+    <span class="mail-bar-text">{{ sent }}</span>
+    <button class="mail-bar-close" aria-label="Dismiss" @click="sent = ''"><X :size="15" /></button>
   </div>
+
+  <AppModal v-if="choice" title="Export" :subtitle="`${choice.filename} · ${kindOf(choice.filename)} · ${sizeText(choice.blob.size)}`" :width="440" @close="choice = null">
+    <div class="choices">
+      <button class="choice" @click="downloadHere">
+        <span class="choice-icon"><Download :size="20" /></span>
+        <span class="choice-text"><strong>Download here</strong><span class="muted small">Save the file on this device.</span></span>
+      </button>
+      <button class="choice" @click="openCompose()">
+        <span class="choice-icon mail"><Mail :size="20" /></span>
+        <span class="choice-text"><strong>Email</strong><span class="muted small">Send it as an attachment from your Gmail.</span></span>
+      </button>
+    </div>
+    <p class="muted tiny file-note"><FileText :size="12" />The same file either way.</p>
+  </AppModal>
 
   <AppModal v-if="composing" :title="composing.subject && composing.filename.endsWith('.png') ? 'Email QR Code' : 'Email Report'" :subtitle="`${composing.filename} · ${sizeText(composing.blob.size)}`" :width="520" :locked="form.sending" @close="composing = null">
     <div v-if="senders.status === 'loading'" class="muted small">Checking your Gmail…</div>
@@ -164,6 +179,15 @@ async function send() {
 .mail-bar .btn { flex: none; background: #fff; color: var(--primary); border-color: #fff; }
 .mail-bar-close { flex: none; border: 0; background: none; color: rgba(255, 255, 255, 0.75); padding: 4px; }
 .actions { justify-content: flex-end; gap: 10px; }
+.choices { display: grid; gap: 10px; }
+.choice { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); text-align: left; color: var(--ink); transition: border-color 0.2s, background 0.2s, transform 0.15s; }
+.choice:hover { border-color: var(--accent); background: var(--surface-hover); }
+.choice:active { transform: scale(0.98); }
+.choice-icon { flex: none; width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--primary); }
+.choice-icon.mail { background: color-mix(in srgb, #16a34a 14%, transparent); color: #15803d; }
+.choice-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.choice-text strong { font-size: 14.5px; font-weight: 600; }
+.file-note { display: flex; align-items: center; gap: 5px; margin-top: 12px; }
 .recent { gap: 6px; margin-top: -4px; }
 .chip-btn { border: 1px solid var(--line); background: var(--surface-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; color: var(--ink-2); max-width: 100%; overflow-wrap: anywhere; }
 @keyframes bar-in { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }

@@ -63,9 +63,10 @@ export function exportCsv(filename, columns, rows) {
   downloadBlob(new Blob([[header, ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8;' }), filename.endsWith('.csv') ? filename : `${filename}.csv`);
 }
 
-// Every export goes through downloadBlob; once a file is downloaded, the app
-// offers to email it too (EmailReport.vue, shown while signed in).
-export const reportEmailState = reactive({ offer: null, compose: null });
+// Every export goes through downloadBlob. While signed in (EmailReport.vue is
+// mounted), it first asks: download the file here, or email it. Elsewhere
+// (public pages) it downloads straight away.
+export const reportEmailState = reactive({ choice: null, compose: null, mounted: 0 });
 
 // Opens the Email Report form straight away for a file (no download first).
 // subject and message fill the form; the person can still change them.
@@ -73,8 +74,16 @@ export function emailFile(blob, filename, { subject = '', message = '' } = {}) {
   reportEmailState.compose = { blob, filename, subject, message, at: Date.now() };
 }
 
-export function downloadBlob(blob, filename) {
-  reportEmailState.offer = { blob, filename, at: Date.now() };
+export function downloadBlob(blob, filename, { subject = '', message = '' } = {}) {
+  if (reportEmailState.mounted > 0) {
+    reportEmailState.choice = { blob, filename, subject, message, at: Date.now() };
+    return;
+  }
+  saveBlob(blob, filename);
+}
+
+// Saves the file on this device.
+export function saveBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

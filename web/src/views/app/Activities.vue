@@ -7,7 +7,7 @@ import LoadingBlock from '@/components/LoadingBlock.vue';
 import PageHead from '@/components/PageHead.vue';
 import PushProgress from '@/components/PushProgress.vue';
 import SearchInput from '@/components/SearchInput.vue';
-import { confirmAction, downloadBlob, emailFile, exportCsv, formatDateTime } from '@/lib/data';
+import { confirmAction, emailFile, exportCsv, formatDateTime, saveBlob } from '@/lib/data';
 import {
   copyActivityAttendees, deleteActivity, FAILURE_MESSAGES, fetchActivities, fetchActivityMembers, fetchActivityProgress, pushActivity, pushActivityAttendees, readActivityForm, saveActivity, syncActivities, updateActivityAttendees,
 } from '@/lib/ogdApi';
@@ -241,11 +241,11 @@ function qrCaption(activity) {
 
 const qrFileName = (activity) => `attendance-qr-${String(activity.name).replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || activity.id}.png`;
 
-// Downloading also offers "Email it" (EmailReport.vue).
+// The QR has its own Email button, so Download saves it straight away.
 async function downloadScannerQr(activity) {
   isSavingQr.value = true;
   try {
-    downloadBlob(await qrPng(scannerLink(activity), `Attendance: ${qrCaption(activity)}`), qrFileName(activity));
+    saveBlob(await qrPng(scannerLink(activity), `Attendance: ${qrCaption(activity)}`), qrFileName(activity));
   } finally {
     isSavingQr.value = false;
   }
