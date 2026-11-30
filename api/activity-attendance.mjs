@@ -31,8 +31,14 @@ async function findActivity(db, token) {
   return data;
 }
 
+// Scans taken without internet are sent later with the time they were taken.
+// For a QR limited to the event, those taken before the event ended are still
+// accepted for SYNC_GRACE_MS after it.
+const SYNC_GRACE_MS = 3 * 24 * 60 * 60 * 1000;
+
 // Returns the QR's kind. One made "until the event ends" stops working then.
-function requireScanKey(row, key) {
+// scannedAt (ms): when the scans being sent were taken, if before now.
+function requireScanKey(row, key, scannedAt = null) {
   let kind = null;
   try {
     kind = scanKeyKind(row.public_token, key);
@@ -41,7 +47,8 @@ function requireScanKey(row, key) {
   }
   if (!kind) throw new HttpError(403, 'This scanner link is not valid. Scan the activity\'s attendance QR code again.');
   const endsAt = eventEndsAt(row);
-  if (kind === 'event' && endsAt && Date.now() > endsAt.getTime()) {
+  const takenInTime = scannedAt !== null && scannedAt <= endsAt?.getTime() && Date.now() <= endsAt.getTime() + SYNC_GRACE_MS;
+  if (kind === 'event' && endsAt && Date.now() > endsAt.getTime() && !takenInTime) {
     throw new HttpError(410, 'This attendance QR code has expired: the event has ended. Ask the organizer for a QR code with no time limit if attendance still needs to be taken.');
   }
   return { kind, endsAt: kind === 'event' && endsAt ? endsAt.toISOString() : null };
@@ -107,24 +114,34 @@ export const GET = route(async (request) => {
 
 // Scanner: { token, key, memberIds: [...] }. Each ID gets its own result:
 // added, already (on the list before), or not_found.
+// scannedAt: { [memberId]: ISO time } for scans taken earlier on the device
+// (without internet); each attendee keeps that time.
 async function recordScans(db, body) {
   const row = await findActivity(db, body.token);
-  const access = requireScanKey(row, body.key);
+  const now = Date.now();
+  const takenAt = new Map(Object.entries(body.scannedAt && typeof body.scannedAt === 'object' ? body.scannedAt : {})
+    .map(([id, iso]) => [cleanId(id), Date.parse(iso)])
+    .filter(([id, time]) => id && Number.isFinite(time))
+    .map(([id, time]) => [id, Math.min(time, now)]));
   const ids = [...new Set((Array.isArray(body.memberIds) ? body.memberIds : []).map(cleanId).filter(Boolean))];
+  // The latest scan in the batch decides whether an event-limited QR still applies.
+  const latest = ids.length && ids.every((id) => takenAt.has(id)) ? Math.max(...ids.map((id) => takenAt.get(id))) : null;
+  const access = requireScanKey(row, body.key, latest);
   if (!ids.length) throw new HttpError(400, 'Scan a Member ID first.');
   if (ids.length > MAX_IDS_PER_REQUEST) throw new HttpError(400, `Send at most ${MAX_IDS_PER_REQUEST} Member IDs at a time.`);
 
   const { data: members, error } = await db.from('members').select('MemberIDNo, Lastname, Firstname, AreaName, PastoralService').in('MemberIDNo', ids);
   if (error) throw error;
   const byId = new Map(members.map((member) => [member.MemberIDNo.toUpperCase(), member]));
-  const at = new Date().toISOString();
-  const found = ids.filter((id) => byId.has(id)).map((id) => toAttendee(byId.get(id), 'scan', at));
+  const at = new Date(now).toISOString();
+  const atFor = (id) => (takenAt.has(id) ? new Date(takenAt.get(id)).toISOString() : at);
+  const found = ids.filter((id) => byId.has(id)).map((id) => toAttendee(byId.get(id), 'scan', atFor(id)));
   const { row: saved, addedKeys } = await addAttendees(db, row, found);
 
   const results = ids.map((id) => {
     const member = byId.get(id);
     if (!member) return { memberId: id, status: 'not_found' };
-    const attendee = toAttendee(member, 'scan', at);
+    const attendee = toAttendee(member, 'scan', atFor(id));
     return { memberId: member.MemberIDNo, name: attendee.name, status: addedKeys.has(attendeeKey(attendee)) ? 'added' : 'already' };
   });
   return { results, activity: scannerView(saved), access };

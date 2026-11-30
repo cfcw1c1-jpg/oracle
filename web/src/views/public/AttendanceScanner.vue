@@ -18,6 +18,9 @@ const route = useRoute();
 const token = typeof route.query.token === 'string' ? route.query.token : '';
 const key = typeof route.query.key === 'string' ? route.query.key : '';
 const QUEUE_KEY = `oracle-scanner-queue:${token}`;
+// The activity as last loaded, so the scanner also opens without internet
+// once it has been opened on this device with internet.
+const ACTIVITY_KEY = `oracle-scanner-activity:${token}`;
 // The same code held in front of the camera is read once, not every frame.
 const SAME_CODE_PAUSE_MS = 4000;
 const SCAN_EVERY_MS = 180;
@@ -29,6 +32,11 @@ const access = ref(null);
 const expired = ref(false);
 const loadError = ref('');
 const isLoading = ref(true);
+// True while the activity shown is the copy saved on this device (opened offline).
+const fromDevice = ref(false);
+// A QR limited to the event: past its end, this device takes no more scans.
+const now = ref(Date.now());
+const hasEnded = computed(() => access.value?.kind === 'event' && access.value.endsAt && now.value > Date.parse(access.value.endsAt));
 
 // Scans made on this device, newest first:
 // { id, memberId, name, status: 'sending' | 'waiting' | 'added' | 'already' | 'not_found' | 'error', detail, at }
@@ -104,6 +112,22 @@ function restoreQueue() {
   }
 }
 
+function saveActivity() {
+  try {
+    localStorage.setItem(ACTIVITY_KEY, JSON.stringify({ key, activity: activity.value, access: access.value, savedAt: new Date().toISOString() }));
+  } catch {
+    // Storage full or blocked.
+  }
+}
+function savedActivity() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ACTIVITY_KEY) || 'null');
+    return saved?.key === key && saved.activity ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
 // ---------- Sending ----------
 
 function updateScans(results) {
@@ -128,7 +152,8 @@ async function sendWaiting() {
   try {
     const response = await fetch('/api/activity-attendance', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token, key, memberIds: batch.map((scan) => scan.memberId) }),
+      // Each scan's own time, so scans taken offline count from when they were taken.
+      body: JSON.stringify({ token, key, memberIds: batch.map((scan) => scan.memberId), scannedAt: Object.fromEntries(batch.map((scan) => [scan.memberId, scan.at])) }),
     });
     const payload = await response.json().catch(() => null);
     if (!response.ok || !payload) {
@@ -139,6 +164,8 @@ async function sendWaiting() {
     updateScans(payload.results);
     activity.value = payload.activity;
     if (payload.access) access.value = payload.access;
+    fromDevice.value = false;
+    saveActivity();
     // Feedback for the newest scan in the batch.
     const newest = payload.results.find((result) => result.memberId.toUpperCase() === batch[0].memberId) ?? payload.results[0];
     feedback(newest?.status, newest?.name ?? batch[0].memberId);
@@ -162,6 +189,13 @@ async function sendWaiting() {
 function record(memberId) {
   const id = memberId.trim().toUpperCase();
   if (!id) return;
+  now.value = Date.now();
+  if (hasEnded.value) {
+    expired.value = true;
+    stopCamera();
+    feedback('error', `${id} (the event has ended)`);
+    return;
+  }
   // Already scanned and saved on this device: just say so.
   const earlier = scans.value.find((scan) => scan.memberId === id && ['added', 'already', 'waiting', 'sending'].includes(scan.status));
   if (earlier) {
@@ -339,7 +373,8 @@ async function switchCamera() {
 
 function goOnline() {
   online.value = true;
-  sendWaiting();
+  if (fromDevice.value) loadActivity();
+  else sendWaiting();
 }
 function goOffline() {
   online.value = false;
@@ -359,7 +394,10 @@ onMounted(async () => {
   window.addEventListener('offline', goOffline);
   document.addEventListener('visibilitychange', onVisibility);
   retryTimer = setInterval(() => {
-    if (navigator.onLine) sendWaiting();
+    now.value = Date.now();
+    if (!navigator.onLine) return;
+    if (fromDevice.value) loadActivity();
+    else sendWaiting();
   }, RETRY_EVERY_MS);
   restoreQueue();
   if (!token || !key) {
@@ -367,19 +405,55 @@ onMounted(async () => {
     isLoading.value = false;
     return;
   }
+  await loadActivity();
+  isLoading.value = false;
+});
+
+// Loads the activity. Without internet, the copy saved on this device is
+// used, and the real one is loaded when the connection returns.
+async function loadActivity() {
   try {
     const response = await fetch(`/api/activity-attendance?token=${encodeURIComponent(token)}&key=${encodeURIComponent(key)}`);
     const payload = await response.json().catch(() => null);
-    if (!response.ok || !payload?.activity) throw new Error(payload?.error || 'This scanner link is not valid.');
+    if (!response.ok || !payload?.activity) {
+      const error = new Error(payload?.error || 'This scanner link is not valid.');
+      error.status = response.status;
+      throw error;
+    }
     activity.value = payload.activity;
     access.value = payload.access ?? null;
+    fromDevice.value = false;
+    loadError.value = '';
+    saveActivity();
     sendWaiting();
   } catch (error) {
-    loadError.value = error instanceof TypeError ? 'No internet connection. Connect and reload this page to start.' : error.message;
-  } finally {
-    isLoading.value = false;
+    if (error.status === 410) {
+      // Expired QR: scans already waiting may still be accepted (taken before the end).
+      const saved = savedActivity();
+      if (saved && scans.value.some((scan) => scan.status === 'waiting')) {
+        activity.value = saved.activity;
+        access.value = saved.access;
+        expired.value = true;
+        fromDevice.value = false;
+        sendWaiting();
+        return;
+      }
+    }
+    const offline = error instanceof TypeError || !navigator.onLine || error.status >= 500;
+    const saved = offline ? savedActivity() : null;
+    if (saved) {
+      activity.value = saved.activity;
+      access.value = saved.access;
+      fromDevice.value = true;
+      expired.value = hasEnded.value;
+      return;
+    }
+    if (activity.value) return;
+    loadError.value = offline
+      ? 'No internet connection, and this scanner has not been opened on this device before. Open it once with internet; after that it also works offline.'
+      : error.message;
   }
-});
+}
 
 onBeforeUnmount(() => {
   stopCamera();
@@ -412,8 +486,8 @@ onBeforeUnmount(() => {
             <p class="row small strong">{{ activity.attendeeCount }} attendee{{ activity.attendeeCount === 1 ? '' : 's' }} recorded<template v-if="sessionAdded"> · {{ sessionAdded }} added by this scanner</template></p>
           </div>
 
-          <p v-if="expired" class="notice error row small"><AlertTriangle :size="15" />This attendance QR code has expired because the event has ended. Scans can no longer be recorded. Ask the organizer for a QR code with no time limit.</p>
-          <p v-if="!online" class="notice warning row small"><AlertTriangle :size="15" />No internet. Keep going: IDs are saved on this device and sent when the connection returns.</p>
+          <p v-if="expired" class="notice error row small"><AlertTriangle :size="15" />This attendance QR code has expired because the event has ended. Scans can no longer be recorded. Ask the organizer for a QR code with no time limit.<template v-if="waitingCount"> The {{ waitingCount }} scan{{ waitingCount === 1 ? '' : 's' }} taken before it ended {{ waitingCount === 1 ? 'is' : 'are' }} still sent.</template></p>
+          <p v-if="!online || fromDevice" class="notice warning row small"><AlertTriangle :size="15" />{{ fromDevice ? 'Opened without internet, from this device.' : 'No internet.' }} Keep going: IDs are saved on this device and sent when the connection returns. Names show once they are sent.</p>
           <p v-else-if="waitingCount" class="notice info row small"><RefreshCw :size="15" />Sending {{ waitingCount }} saved scan{{ waitingCount === 1 ? '' : 's' }}…</p>
 
           <div class="modes" role="tablist" aria-label="How to record attendance">

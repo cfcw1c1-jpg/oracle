@@ -52,7 +52,8 @@ async function page(request) {
 }
 
 async function asset(request) {
-  const hit = await caches.match(request);
+  // ignoreVary: a Vary header (e.g. Origin) must not stop the saved copy being used offline.
+  const hit = await caches.match(request, { ignoreVary: true });
   if (hit) return hit;
   const response = await fetch(request);
   if (response.ok && new URL(request.url).pathname.startsWith('/assets/')) {
