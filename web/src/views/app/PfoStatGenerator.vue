@@ -7,7 +7,7 @@ import MultiSelect from '@/components/MultiSelect.vue';
 import PageHead from '@/components/PageHead.vue';
 import { buildAreaOptions, loadAssignedAreaNames, matchesArea } from '@/lib/areas';
 import { confirmAction, downloadBlob, exportCsv, fetchAllRows, isActiveStatus, showAlert } from '@/lib/data';
-import { buildStageInsight, computeTrackStat, COUNTING_MODES, FORMATION_STAGES, overallPercent, getRoleLabel, normalizeRole, PFO_TRAINING_SELECT, scopedTracks, stageMaxYear, trackPendingMembers, trackRolesLabel } from '@/lib/formation';
+import { buildStageInsight, computeTrackStat, COUNTING_MODES, FORMATION_STAGES, overallPercent, getRoleLabel, normalizeRole, PFO_TRAINING_SELECT, trackPendingMembers, trackRolesLabel } from '@/lib/formation';
 import { supabase } from '@/lib/supabase';
 
 const SNAPSHOT_COLUMNS = 'id, created_at, created_by_email, note, area_filter, role_filter, total_members, track_results';
@@ -48,8 +48,8 @@ const activePfoRows = computed(() => pfoRows.value.filter((row) => isActiveStatu
 const denominatorLabel = computed(() => (selectedRoles.value.length ? `Total Active Members (${selectedRoles.value.map(getRoleLabel).join(', ')})` : 'Total Active Members'));
 
 const stageResults = computed(() => FORMATION_STAGES.map((stage) => {
-  const trackResults = scopedTracks(stage).map((track) => ({ ...track, ...computeTrackStat(track, activePfoRows.value, activeMembers.value, countingMode.value) }));
-  return { ...stage, maxYear: stageMaxYear(stage), trackResults, insight: buildStageInsight(trackResults.filter((track) => track.tracked).map((track) => track.percent)) };
+  const trackResults = stage.tracks.map((track) => ({ ...track, ...computeTrackStat(track, activePfoRows.value, activeMembers.value, countingMode.value) }));
+  return { ...stage, trackResults, insight: buildStageInsight(trackResults.filter((track) => track.tracked).map((track) => track.percent)) };
 }));
 
 const overall = computed(() => overallPercent(stageResults.value.flatMap((stage) => stage.trackResults)));
@@ -159,8 +159,8 @@ async function generateStats() {
   isLoading.value = true;
   try {
     const [members, pfo] = await Promise.all([
-      fetchAllRows('members', 'MemberIDNo, Lastname, Firstname, PastoralService, Status, AreaName, YearRegistered', { orderBy: 'MemberIDNo' }),
-      fetchAllRows('pfo_members', `${PFO_TRAINING_SELECT}, members (PastoralService, Status, AreaName, YearRegistered)`, { orderBy: 'MemberIDNo' }),
+      fetchAllRows('members', 'MemberIDNo, Lastname, Firstname, PastoralService, Status, AreaName', { orderBy: 'MemberIDNo' }),
+      fetchAllRows('pfo_members', `${PFO_TRAINING_SELECT}, members (PastoralService, Status, AreaName)`, { orderBy: 'MemberIDNo' }),
     ]);
     membersRows.value = members;
     pfoRows.value = pfo;
@@ -292,7 +292,7 @@ watch(areaFilter, loadSnapshots, { immediate: true });
       <article v-for="stage in stageResults" :key="stage.key" class="card card-pad stack" :style="{ '--stage': stage.color }">
         <div>
           <h2 class="card-title row"><span class="stage-dot" />{{ stage.label }}</h2>
-          <p class="muted small stage-scope">{{ stage.maxYear ? `Active members registered ${stage.maxYear} and earlier` : stage.key === 'firstYear' ? 'All active members' : 'Active members, by role where noted' }}</p>
+          <p class="muted small stage-scope">{{ stage.key === 'leadersTrack' ? 'Active members, by role where noted' : 'All active members' }}</p>
         </div>
         <component
           :is="track.tracked ? 'button' : 'div'"
@@ -408,7 +408,7 @@ watch(areaFilter, loadSnapshots, { immediate: true });
     <AppModal
       v-if="pendingTrack"
       :title="`Not yet finished: ${pendingTrack.name}`"
-      :subtitle="`${pendingMembers.length} of ${pendingTrack.total} active ${pendingTrack.roles ? trackRolesLabel(pendingTrack) : 'members'}${pendingTrack.maxYear ? ` registered ${pendingTrack.maxYear} and earlier` : ''} · Area: ${areaFilter}`"
+      :subtitle="`${pendingMembers.length} of ${pendingTrack.total} active ${pendingTrack.roles ? trackRolesLabel(pendingTrack) : 'members'} · Area: ${areaFilter}`"
       :width="620"
       @close="pendingTrack = null"
     >
