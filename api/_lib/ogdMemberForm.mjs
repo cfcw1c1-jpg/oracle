@@ -1,8 +1,8 @@
 import { closePopup, findInPopup, openMemberPopup, readHouseholdHead, waitForPopupContent } from './ogdMembers.mjs';
 
 // Writes Oracle changes into a member's details on OGD: member popup >
-// Personal tab (or whichever tab the popup opens on), and the Family tab for
-// the church wedding date. Fields are found by
+// Personal tab (or whichever tab the popup opens on), the Family tab for the
+// church wedding date, and the Service tab for the CLP graduation date. Fields are found by
 // their label, only the queued fields are touched, and every save is checked
 // by opening the member again and reading the values back.
 
@@ -30,6 +30,8 @@ export const PUSH_FIELDS = {
   Birthday: { label: 'Birthday', match: /^(birth\s*day|birth\s*date|date\s*of\s*birth)/i, date: true },
   // Family tab: "Church Wedding Date", saved with the Save button beside it.
   WeddingDate: { label: 'Church wedding date', match: /wedding\s*date|date\s*of\s*(church\s*)?(wedding|marriage)|marriage\s*date/i, date: true, tab: 'family' },
+  // Service tab: "CLP Graduation Date", saved with the Save button beside it.
+  ClpGraduationDate: { label: 'CLP graduation date', match: /clp\s*grad(uation)?(\s*date)?/i, date: true, tab: 'service' },
 };
 
 // OGD shows dates as m/d/yyyy; Oracle stores yyyy-mm-dd.
@@ -194,15 +196,17 @@ async function fillField(frame, field, wanted) {
 
 // Pushes one member's queued changes. changes: [{ id, field, new_value }].
 // Returns [{ id, status: 'pushed' | 'failed', detail }] for every change.
-// Details (Personal tab) fields are saved first, then Family tab fields.
+// Details (Personal tab) fields are saved first, then each other tab's
+// (Family, Service) in turn.
 export async function pushMemberChanges(page, member, changes) {
-  const family = changes.filter((change) => PUSH_FIELDS[change.field]?.tab === 'family');
-  const details = changes.filter((change) => !family.includes(change));
+  const details = changes.filter((change) => !PUSH_FIELDS[change.field]?.tab);
   const outcomes = [];
   if (details.length) outcomes.push(...(await pushOnTab(page, member, details, DETAILS_TABS)));
-  if (family.length) {
-    const wanted = [...new Set(family.map((change) => change.field))];
-    outcomes.push(...(await pushOnTab(page, member, family, ['family'], wanted)));
+  for (const tab of ['family', 'service']) {
+    const onTab = changes.filter((change) => PUSH_FIELDS[change.field]?.tab === tab);
+    if (!onTab.length) continue;
+    const wanted = [...new Set(onTab.map((change) => change.field))];
+    outcomes.push(...(await pushOnTab(page, member, onTab, [tab], wanted)));
   }
   return outcomes;
 }
@@ -283,7 +287,7 @@ async function pushOnTab(page, member, changes, tabLabels, wanted = null) {
 
 // Per-member step for the Members sync, in one visit: the birthday from the
 // Personal tab the popup opens on, the church wedding date from the Family
-// tab, then the household head from the Service tab. A birthday or wedding
+// tab, then the household head and CLP Graduation Date from the Service tab. A birthday or wedding
 // date that cannot be read never holds up the household head, and after a few
 // members in a row where it could not be found the run stops looking, so a
 // form OGD changed cannot slow the whole sync down. An empty wedding date
@@ -293,6 +297,8 @@ const FAMILY_WAIT_MS = 4000;
 const GIVE_UP_AFTER = 5;
 const birthdayMisses = new WeakMap();
 const familyMisses = new WeakMap();
+const SERVICE_WAIT_MS = 3000;
+const serviceMisses = new WeakMap();
 
 // Opens the Family tab and reads its Church Wedding Date field. Resolves to
 // { found, weddingDate }; found is false when the tab or field is missing.
@@ -315,6 +321,22 @@ async function readWeddingDate(page, member, framesBefore) {
   return { found: true, weddingDate: toOracleDate(found.result.field.value) };
 }
 
+// Reads the Service tab's CLP Graduation Date. Resolves to { found, date }.
+async function readClpGraduationDate(page, member, framesBefore) {
+  const found = await waitForPopupContent(
+    page,
+    async (frame) => {
+      if (framesBefore.has(frame)) return null;
+      const form = await readForm(frame, member.memberId);
+      const field = form && matchField(form.fields, 'ClpGraduationDate');
+      return field ? { field } : null;
+    },
+    SERVICE_WAIT_MS,
+  );
+  if (!found) return { found: false, date: null };
+  return { found: true, date: toOracleDate(found.result.field.value) };
+}
+
 export async function readMemberInfo(page, member) {
   let birthday = null;
   let wedding = { found: false, weddingDate: null };
@@ -330,9 +352,18 @@ export async function readMemberInfo(page, member) {
     }
     if (tryFamily) wedding = await readWeddingDate(page, member, framesBefore).catch(() => wedding);
   } : null;
-  const head = await readHouseholdHead(page, member, readFirstTabs);
+  // The CLP Graduation Date sits on the Service tab, read with the household head.
+  let clp = { found: false, date: null };
+  const missedService = serviceMisses.get(page) ?? 0;
+  const tryService = missedService < GIVE_UP_AFTER;
+  const readService = tryService ? async (framesBefore) => {
+    clp = await readClpGraduationDate(page, member, framesBefore).catch(() => clp);
+  } : null;
+  const head = await readHouseholdHead(page, member, readFirstTabs, readService);
   if (tryBirthday) birthdayMisses.set(page, birthday ? 0 : missedBirthdays + 1);
   if (tryFamily) familyMisses.set(page, wedding.found ? 0 : missedFamily + 1);
+  if (tryService) serviceMisses.set(page, clp.found ? 0 : missedService + 1);
   const weddingDate = wedding.weddingDate;
-  return head || birthday || weddingDate ? { head, birthday, weddingDate } : undefined;
+  const clpGraduationDate = clp.date;
+  return head || birthday || weddingDate || clpGraduationDate ? { head, birthday, weddingDate, clpGraduationDate } : undefined;
 }

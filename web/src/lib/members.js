@@ -1,6 +1,6 @@
 import { ROLE_LABELS } from './formation';
 
-export const MEMBER_COLUMNS = 'MemberIDNo, Lastname, Firstname, PastoralService, AreaName, NameOfHouseholdHead, YearRegistered, Status, SpouseName, Phone, MobileNo, Email, Birthday, WeddingDate';
+export const MEMBER_COLUMNS = 'MemberIDNo, Lastname, Firstname, PastoralService, AreaName, NameOfHouseholdHead, YearRegistered, Status, SpouseName, Phone, MobileNo, Email, Birthday, WeddingDate, ClpGraduationDate';
 export const ROLE_OPTION_CODES = Object.keys(ROLE_LABELS);
 export const STATUS_OPTIONS = ['Active', 'Inactive', 'Deceased', 'SOLD', 'HANDMAID'];
 export const STATUS_TONE = { Active: 'success', SOLD: 'warning', HANDMAID: 'accent' };
@@ -30,6 +30,7 @@ export function formFromMember(member = {}) {
     Email: member.Email || '',
     Birthday: member.Birthday || '',
     WeddingDate: member.WeddingDate || '',
+    ClpGraduationDate: member.ClpGraduationDate || '',
   };
 }
 
@@ -58,6 +59,7 @@ export function payloadFromForm(form) {
       Email: form.Email.trim() || null,
       Birthday: form.Birthday || null,
       WeddingDate: form.WeddingDate || null,
+      ClpGraduationDate: form.ClpGraduationDate || null,
     },
   };
 }

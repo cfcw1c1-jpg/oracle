@@ -63,7 +63,7 @@ export function toMemberRow(headers, cells) {
 // sub-units by suffix ("West 1C1A" under "West 1C1"), matching the Directory's
 // prefix scoping.
 // households maps Member ID to a household head, or to { head, birthday,
-// weddingDate } read from the member's popup. Missing values are left out, so a stored value is
+// weddingDate, clpGraduationDate } read from the member's popup. Missing values are left out, so a stored value is
 // never blanked.
 export function planMemberSync({ headers, records, households = new Map() }, chapterName) {
   const members = new Map();
@@ -78,11 +78,13 @@ export function planMemberSync({ headers, records, households = new Map() }, cha
       const head = typeof info === 'string' ? info : info?.head;
       const birthday = typeof info === 'object' ? info?.birthday : null;
       const weddingDate = typeof info === 'object' ? info?.weddingDate : null;
+      const clpGraduationDate = typeof info === 'object' ? info?.clpGraduationDate : null;
       members.set(result.member.MemberIDNo, {
         ...result.member,
         ...(head ? { NameOfHouseholdHead: head } : {}),
         ...(birthday ? { Birthday: birthday } : {}),
         ...(weddingDate ? { WeddingDate: weddingDate } : {}),
+        ...(clpGraduationDate ? { ClpGraduationDate: clpGraduationDate } : {}),
       });
     }
   }
@@ -423,12 +425,15 @@ function readServiceRecord(frame, memberId) {
 
 // Per-member step for Part 1: the present household head, or undefined when
 // the record has none. onOpen(framesBefore) runs on the popup's first tab.
-export async function readHouseholdHead(page, member, onOpen = null) {
+// onService(framesBefore): runs once the Service tab shows, to read more from
+// it (the CLP Graduation Date).
+export async function readHouseholdHead(page, member, onOpen = null, onService = null) {
   let framesBefore = new Set(page.frames());
   try {
     framesBefore = await openMemberTab(page, member, 'service', null, onOpen);
     const found = await waitForPopupContent(page, (frame) => readServiceRecord(frame, member.memberId));
     if (!found) throw new Error('The Service tab showed no Pastoral Service Record for this member.');
+    if (onService) await onService(framesBefore).catch(() => null);
     return presentHouseholdHead(found.result.rows);
   } finally {
     await closePopup(page, member.memberId, framesBefore);

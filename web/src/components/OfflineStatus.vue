@@ -24,7 +24,7 @@ const tone = computed(() => (problems.value.length ? 'danger' : !online.value ? 
 const FIELD_LABELS = {
   Lastname: 'Last name', Firstname: 'First name', Status: 'Status', SpouseName: 'Spouse', Phone: 'Phone', MobileNo: 'Mobile #',
   Email: 'Email', PastoralService: 'Pastoral service', AreaName: 'Area', NameOfHouseholdHead: 'Household head',
-  YearRegistered: 'Year registered', Birthday: 'Birthday', WeddingDate: 'Church wedding date',
+  YearRegistered: 'Year registered', Birthday: 'Birthday', WeddingDate: 'Church wedding date', ClpGraduationDate: 'CLP graduation date',
 };
 const fieldLabel = (field) => FIELD_LABELS[field] ?? field;
 
