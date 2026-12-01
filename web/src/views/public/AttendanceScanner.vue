@@ -21,6 +21,10 @@ const QUEUE_KEY = `oracle-scanner-queue:${token}`;
 // The activity as last loaded, so the scanner also opens without internet
 // once it has been opened on this device with internet.
 const ACTIVITY_KEY = `oracle-scanner-activity:${token}`;
+// Every Member ID (IDs only, no names), so a QR that is not a member is
+// flagged even without internet. Refreshed when older than MEMBER_IDS_MAX_AGE_MS.
+const MEMBER_IDS_KEY = 'oracle-scanner-member-ids';
+const MEMBER_IDS_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 // The same code held in front of the camera is read once, not every frame.
 const SAME_CODE_PAUSE_MS = 4000;
 const SCAN_EVERY_MS = 180;
@@ -39,7 +43,9 @@ const now = ref(Date.now());
 const hasEnded = computed(() => access.value?.kind === 'event' && access.value.endsAt && now.value > Date.parse(access.value.endsAt));
 
 // Scans made on this device, newest first:
-// { id, memberId, name, status: 'sending' | 'waiting' | 'added' | 'already' | 'not_found' | 'error', detail, at }
+// { id, memberId, name, status: 'sending' | 'waiting' | 'added' | 'already' | 'not_found' | 'unknown' | 'error', detail, at }
+// 'unknown': scanned without internet and not in the Member IDs saved on this
+// device; not sent unless the person presses Send anyway.
 const scans = ref([]);
 const flash = ref(null);
 const manualId = ref('');
@@ -70,6 +76,8 @@ let canvas = null;
 let lastCode = { text: '', at: 0 };
 let isSending = false;
 let flashTimer = null;
+// Set of Member IDs from MEMBER_IDS_KEY, or null when this device has none yet.
+let knownIds = null;
 
 const waitingCount = computed(() => scans.value.filter((scan) => scan.status === 'waiting' || scan.status === 'sending').length);
 const sessionAdded = computed(() => scans.value.filter((scan) => scan.status === 'added').length);
@@ -88,6 +96,7 @@ const STATUS = {
   added: { label: 'Added', tone: 'success' },
   already: { label: 'Already recorded', tone: 'info' },
   not_found: { label: 'Not in members list', tone: 'danger' },
+  unknown: { label: 'Not in members list', tone: 'danger' },
   error: { label: 'Not saved', tone: 'danger' },
 };
 
@@ -125,6 +134,41 @@ function savedActivity() {
     return saved?.key === key && saved.activity ? saved : null;
   } catch {
     return null;
+  }
+}
+
+// ---------- Member IDs, kept on this device ----------
+
+function useMemberIds(text) {
+  knownIds = new Set(String(text).split('\n').filter(Boolean));
+}
+
+// Loads the saved Member IDs, and fetches them again when there are none or
+// they are old. Without them, scans are only checked once sent.
+async function loadMemberIds() {
+  let savedAt = 0;
+  try {
+    const saved = JSON.parse(localStorage.getItem(MEMBER_IDS_KEY) || 'null');
+    if (saved?.ids) {
+      useMemberIds(saved.ids);
+      savedAt = Date.parse(saved.savedAt) || 0;
+    }
+  } catch {
+    // Nothing usable saved.
+  }
+  if (!navigator.onLine || Date.now() - savedAt < MEMBER_IDS_MAX_AGE_MS) return;
+  try {
+    const response = await fetch(`/api/activity-attendance?token=${encodeURIComponent(token)}&key=${encodeURIComponent(key)}&memberIds=1`);
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || typeof payload?.memberIds !== 'string' || !payload.memberIds) return;
+    useMemberIds(payload.memberIds);
+    try {
+      localStorage.setItem(MEMBER_IDS_KEY, JSON.stringify({ ids: payload.memberIds, savedAt: new Date().toISOString() }));
+    } catch {
+      // Storage full or blocked: the IDs still work while this page is open.
+    }
+  } catch {
+    // No connection: keep what was saved.
   }
 }
 
@@ -197,9 +241,17 @@ function record(memberId) {
     return;
   }
   // Already scanned and saved on this device: just say so.
-  const earlier = scans.value.find((scan) => scan.memberId === id && ['added', 'already', 'waiting', 'sending'].includes(scan.status));
+  const earlier = scans.value.find((scan) => scan.memberId === id && ['added', 'already', 'waiting', 'sending', 'unknown'].includes(scan.status));
   if (earlier) {
-    feedback(earlier.status === 'added' || earlier.status === 'already' ? 'already' : 'waiting', earlier.name ?? id);
+    const status = { added: 'already', already: 'already', unknown: 'unknown' }[earlier.status] ?? 'waiting';
+    feedback(status, earlier.name ?? id);
+    return;
+  }
+  // Without internet, an ID not among the saved Member IDs is flagged now
+  // instead of waiting to be sent. (With internet the server checks it.)
+  if (!navigator.onLine && knownIds && !knownIds.has(id)) {
+    scans.value = [{ id: crypto.randomUUID(), memberId: id, name: null, status: 'unknown', detail: 'checked on this device', at: new Date().toISOString() }, ...scans.value];
+    feedback('unknown', id);
     return;
   }
   scans.value = [{ id: crypto.randomUUID(), memberId: id, name: null, status: 'waiting', detail: null, at: new Date().toISOString() }, ...scans.value];
@@ -256,12 +308,13 @@ function feedback(status, who) {
     already: { tone: 'info', text: `Already recorded: ${who}` },
     waiting: { tone: 'warning', text: `Saved on this device: ${who}. It is sent when the internet returns.` },
     not_found: { tone: 'danger', text: `${who} is not in the members list.` },
+    unknown: { tone: 'danger', text: `${who} is not in the members list saved on this device. Not saved; press Send anyway if they are a new member.` },
     error: { tone: 'danger', text: `Could not save ${who}.` },
   };
   flash.value = messages[status] ?? null;
   if (status === 'sending') return;
   beep(status === 'added' || status === 'already' || status === 'waiting');
-  navigator.vibrate?.(status === 'added' ? 80 : status === 'not_found' || status === 'error' ? [60, 60, 60] : 40);
+  navigator.vibrate?.(status === 'added' ? 80 : ['not_found', 'unknown', 'error'].includes(status) ? [60, 60, 60] : 40);
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => { flash.value = null; }, 3500);
 }
@@ -400,6 +453,8 @@ onMounted(async () => {
     else sendWaiting();
   }, RETRY_EVERY_MS);
   restoreQueue();
+  // Saved IDs are ready before any scan, even when the page opens offline.
+  if (!navigator.onLine) loadMemberIds();
   if (!token || !key) {
     loadError.value = 'This scanner link is incomplete. Scan the activity\'s attendance QR code again.';
     isLoading.value = false;
@@ -426,6 +481,7 @@ async function loadActivity() {
     loadError.value = '';
     saveActivity();
     sendWaiting();
+    loadMemberIds();
   } catch (error) {
     if (error.status === 410) {
       // Expired QR: scans already waiting may still be accepted (taken before the end).
@@ -487,7 +543,7 @@ onBeforeUnmount(() => {
           </div>
 
           <p v-if="expired" class="notice error row small"><AlertTriangle :size="15" />This attendance QR code has expired because the event has ended. Scans can no longer be recorded. Ask the organizer for a QR code with no time limit.<template v-if="waitingCount"> The {{ waitingCount }} scan{{ waitingCount === 1 ? '' : 's' }} taken before it ended {{ waitingCount === 1 ? 'is' : 'are' }} still sent.</template></p>
-          <p v-if="!online || fromDevice" class="notice warning row small"><AlertTriangle :size="15" />{{ fromDevice ? 'Opened without internet, from this device.' : 'No internet.' }} Keep going: IDs are saved on this device and sent when the connection returns. Names show once they are sent.</p>
+          <p v-if="!online || fromDevice" class="notice warning row small"><AlertTriangle :size="15" />{{ fromDevice ? 'Opened without internet, from this device.' : 'No internet.' }} Keep going: IDs are saved on this device and sent when the connection returns. Names show once they are sent. IDs not in the members list are flagged right away.</p>
           <p v-else-if="waitingCount" class="notice info row small"><RefreshCw :size="15" />Sending {{ waitingCount }} saved scan{{ waitingCount === 1 ? '' : 's' }}…</p>
 
           <div class="modes" role="tablist" aria-label="How to record attendance">
@@ -535,7 +591,8 @@ onBeforeUnmount(() => {
               </div>
               <span class="pill" :class="STATUS[scan.status].tone">{{ STATUS[scan.status].label }}</span>
               <button v-if="scan.status === 'error'" class="link-btn" @click="retryScan(scan)">Retry</button>
-              <button v-if="scan.status === 'not_found' || scan.status === 'error'" class="link-btn" @click="removeScan(scan)">Remove</button>
+              <button v-if="scan.status === 'unknown'" class="link-btn" @click="retryScan(scan)">Send anyway</button>
+              <button v-if="['not_found', 'unknown', 'error'].includes(scan.status)" class="link-btn" @click="removeScan(scan)">Remove</button>
             </div>
           </div>
 

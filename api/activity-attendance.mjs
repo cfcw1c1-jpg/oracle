@@ -1,4 +1,4 @@
-import { createAdminClient, HttpError, route } from './_lib/access.mjs';
+import { createAdminClient, fetchAllRows, HttpError, route } from './_lib/access.mjs';
 import { attendeeKey, eventEndsAt, memberName, newAttendees } from './_lib/activities.mjs';
 import { normalizeText } from './_lib/ogdActivities.mjs';
 import { scanKeyKind } from './_lib/secrets.mjs';
@@ -107,6 +107,14 @@ export const GET = route(async (request) => {
   const row = await findActivity(db, params.get('token'));
   if (params.has('key')) {
     const access = requireScanKey(row, params.get('key'));
+    // The scanner keeps every Member ID (IDs only, no names) on the device, so
+    // a QR that is not a member is flagged even without internet. One string,
+    // one ID per line, to keep the reply small.
+    if (params.get('memberIds') === '1') {
+      const members = await fetchAllRows(() => db.from('members').select('MemberIDNo').order('MemberIDNo'));
+      const memberIds = [...new Set(members.map((member) => cleanId(member.MemberIDNo)).filter(Boolean))].join('\n');
+      return { memberIds, count: members.length };
+    }
     return { activity: scannerView(row), access };
   }
   return { activity: publicView(row) };
