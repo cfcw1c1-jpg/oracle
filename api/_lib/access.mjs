@@ -2,34 +2,46 @@ import { createClient } from '@supabase/supabase-js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://efelttlcyjfsvpxwmwjd.supabase.co';
 
-// Each page edits exactly one credential type. Status is visible on both.
+// The credentials each page may edit. MSG and Chapter Heads (ogdAccounts)
+// sign in with their own Members Portal account, so they also set the Gmail
+// that receives its OTP. The Sector page only sees the status.
 export const SCOPES = {
-  accounts: { pageKey: 'ogdAccounts', credential: 'ogd' },
-  sector: { pageKey: 'ogdChapters', credential: 'gmail' },
-  reports: { pageKey: 'monthlyPastoralReports', credential: null },
+  accounts: { pageKey: 'ogdAccounts', credentials: ['ogd', 'gmail'] },
+  sector: { pageKey: 'ogdChapters', credentials: [] },
+  reports: { pageKey: 'monthlyPastoralReports', credentials: null },
+  celebrants: { pageKey: 'reports', credentials: null },
+  // Leaders' 1-on-1 Summary: a card on the Reports page (Admin, MSG, Chapter Head).
+  oneOnOne: { pageKey: 'memberReports', credentials: null },
+  activities: { pageKey: 'activities', credentials: null },
+  clp: { pageKey: 'clp', credentials: null },
 };
 
 export class HttpError extends Error {
-  constructor(status, message) {
+  // extra: more fields for the JSON reply (e.g. { retryAfter } with a 429).
+  constructor(status, message, extra = null) {
     super(message);
     this.status = status;
+    this.extra = extra;
   }
 }
 
 // Wraps a handler so an unexpected error never leaks internals to the client.
 export function route(handler) {
-  return async (request) => {
+  return async (request, ...rest) => {
     try {
-      return Response.json(await handler(request));
+      return Response.json(await handler(request, ...rest));
     } catch (error) {
-      if (error instanceof HttpError) return Response.json({ error: error.message }, { status: error.status });
+      if (error instanceof HttpError) {
+        const headers = error.extra?.retryAfter ? { 'Retry-After': String(error.extra.retryAfter) } : undefined;
+        return Response.json({ ...error.extra, error: error.message }, { status: error.status, headers });
+      }
       console.error('[ogd] request failed:', error?.message);
       return Response.json({ error: 'Something went wrong on the server.' }, { status: 500 });
     }
   };
 }
 
-function createAdminClient() {
+export function createAdminClient() {
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!serviceRoleKey) throw new Error('SUPABASE_SERVICE_ROLE_KEY is not set.');
   return createClient(SUPABASE_URL, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });

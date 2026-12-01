@@ -1,5 +1,6 @@
 import { reactive, watch } from 'vue';
 import { trackPresence } from '@/lib/presence';
+import { clearPersonalData, outbox } from '@/lib/outbox';
 import { supabase } from '@/lib/supabase';
 
 export const sessionState = reactive({
@@ -12,6 +13,8 @@ export const sessionState = reactive({
   pendingChangeRequests: 0,
   messageToast: null,
   disclaimerVisible: false,
+  // Set by a fresh sign-in; App shows the OGD sign-in screen for MSG and Chapter Heads.
+  ogdSignInPending: false,
   landOnAdminDashboard: false,
   pendingConversationId: null,
   activeTab: null,
@@ -25,8 +28,34 @@ let changeRequestChannel = null;
 let stopPresence = null;
 let toastTimer = null;
 
+// Pages that are built but not ready for use. They stay granted in role_pages
+// and are hidden here; remove a key to show its page again.
+const HIDDEN_PAGES = new Set(['reports']);
+
+// Roles that sign their chapters in to OGD right after signing in to Oracle.
+const OGD_SIGN_IN_ROLES = new Set(['MSG', 'Chapter Head']);
+
+export function isOgdRole() {
+  return OGD_SIGN_IN_ROLES.has(sessionState.access?.roleName) && canView('ogdAccounts');
+}
+
+export function needsOgdSignIn() {
+  return sessionState.ogdSignInPending && isOgdRole();
+}
+
 export function canView(pageKey) {
   return Boolean(sessionState.access?.allowedPages?.includes(pageKey));
+}
+
+// The last access loaded on this device, so the app can open offline with the
+// pages the person had. Only used when the lookup cannot reach the server.
+const accessCacheKey = (userId) => `oracle-access-${userId}`;
+function cachedAccess(userId) {
+  try {
+    return JSON.parse(localStorage.getItem(accessCacheKey(userId)) || 'null');
+  } catch {
+    return null;
+  }
 }
 
 // A role with no profile row or a failed lookup gets no pages, never all pages.
@@ -44,13 +73,20 @@ export async function loadAccess(userId = sessionState.session?.user?.id) {
     if (profile?.role_id) {
       const { data, error } = await supabase.from('role_pages').select('page_key').eq('role_id', profile.role_id);
       if (error) throw error;
-      allowedPages = (data || []).map((row) => row.page_key);
+      allowedPages = (data || []).map((row) => row.page_key).filter((key) => !HIDDEN_PAGES.has(key));
     }
     const roleName = profile?.roles?.name || null;
     sessionState.access = { profile, roleName, isAdmin: roleName === 'Admin', allowedPages };
+    try {
+      localStorage.setItem(accessCacheKey(userId), JSON.stringify(sessionState.access));
+    } catch {
+      // Storage full or blocked: offline start just won't have the pages.
+    }
   } catch (error) {
     console.error('Error loading access:', error.message);
-    sessionState.access = sessionState.access ?? { profile: null, roleName: null, isAdmin: false, allowedPages: [] };
+    const offline = navigator.onLine === false || /failed to fetch|networkerror|load failed/i.test(String(error?.message));
+    const saved = offline ? cachedAccess(userId) : null;
+    sessionState.access = sessionState.access ?? saved ?? { profile: null, roleName: null, isAdmin: false, allowedPages: [] };
   } finally {
     sessionState.accessLoading = false;
   }
@@ -110,9 +146,16 @@ function handleUserChange(userId) {
   stopPresence = null;
 
   if (!userId) {
+    // Signing out forgets this device's saved access.
+    try {
+      for (const key of Object.keys(localStorage)) if (key.startsWith('oracle-access-')) localStorage.removeItem(key);
+    } catch {
+      // Nothing saved.
+    }
     sessionState.access = null;
     sessionState.accessLoading = true;
     sessionState.unreadMessages = 0;
+    sessionState.ogdSignInPending = false;
     return;
   }
   loadAccess(userId);
@@ -182,6 +225,7 @@ export function startSession() {
     if (isNewSignIn && readyForSignIn && !sessionState.passwordRecovery) {
       sessionState.disclaimerVisible = true;
       sessionState.landOnAdminDashboard = true;
+      sessionState.ogdSignInPending = true;
     }
   });
   authListener = data;
@@ -196,7 +240,11 @@ export function stopSession() {
   handleChangeQueueAccess(false);
 }
 
-export function signOut() {
+export async function signOut() {
+  // Changes saved offline belong to this person; they leave the device too.
+  const waiting = outbox.items.filter((item) => item.status === 'pending' || item.status === 'conflict').length;
+  if (waiting && !window.confirm(`${waiting} change${waiting === 1 ? '' : 's'} saved on this device ${waiting === 1 ? 'has' : 'have'} not synced yet. Signing out deletes ${waiting === 1 ? 'it' : 'them'}. Sign out anyway?`)) return;
+  await clearPersonalData().catch(() => null);
   return supabase.auth.signOut();
 }
 

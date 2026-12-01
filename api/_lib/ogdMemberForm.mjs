@@ -1,7 +1,8 @@
-import { closePopup, openMemberPopup, waitForPopupContent } from './ogdMembers.mjs';
+import { closePopup, findInPopup, openMemberPopup, readHouseholdHead, waitForPopupContent } from './ogdMembers.mjs';
 
 // Writes Oracle changes into a member's details on OGD: member popup >
-// Personal tab (or whichever tab the popup opens on). Fields are found by
+// Personal tab (or whichever tab the popup opens on), the Family tab for the
+// church wedding date, and the Service tab for the CLP graduation date. Fields are found by
 // their label, only the queued fields are touched, and every save is checked
 // by opening the member again and reading the values back.
 
@@ -12,7 +13,8 @@ const SAVE_WAIT_MS = 20000;
 const POLL_MS = 500;
 
 // Oracle column -> how its field is labelled on OGD. `not` keeps look-alikes
-// apart (a "Mobile Phone" field is not the Phone field).
+// apart (a "Mobile Phone" field is not the Phone field). `tab` names the popup
+// tab a field sits on when it is not the details (Personal) tab.
 export const PUSH_FIELDS = {
   Lastname: { label: 'Last name', match: /^(last\s*name|surname|family\s*name)\b/i },
   Firstname: { label: 'First name', match: /^(first\s*name|given\s*name)\b/i },
@@ -25,7 +27,30 @@ export const PUSH_FIELDS = {
   AreaName: { label: 'Area', match: /^area\b/i },
   NameOfHouseholdHead: { label: 'Household head', match: /(household|hh)\s*head/i },
   YearRegistered: { label: 'Year registered', match: /year\s*(registered|joined)|date\s*(registered|joined)/i },
+  Birthday: { label: 'Birthday', match: /^(birth\s*day|birth\s*date|date\s*of\s*birth)/i, date: true },
+  // Family tab: "Church Wedding Date", saved with the Save button beside it.
+  WeddingDate: { label: 'Church wedding date', match: /wedding\s*date|date\s*of\s*(church\s*)?(wedding|marriage)|marriage\s*date/i, date: true, tab: 'family' },
+  // Service tab: "CLP Graduation Date", saved with the Save button beside it.
+  ClpGraduationDate: { label: 'CLP graduation date', match: /clp\s*grad(uation)?(\s*date)?/i, date: true, tab: 'service' },
 };
+
+// OGD shows dates as m/d/yyyy; Oracle stores yyyy-mm-dd.
+export function toOracleDate(siteValue) {
+  const match = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s*$/.exec(String(siteValue ?? ''));
+  if (!match) return null;
+  const [, month, day, year] = match.map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function toSiteDate(oracleValue) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(oracleValue ?? ''));
+  return match ? `${Number(match[2])}/${Number(match[3])}/${match[1]}` : String(oracleValue ?? '');
+}
+
+// The value as OGD's form should hold it.
+const toSiteValue = (field, value) => (PUSH_FIELDS[field]?.date ? toSiteDate(value) : value);
 
 export const fieldLabel = (field) => PUSH_FIELDS[field]?.label ?? field;
 
@@ -33,6 +58,8 @@ const normalize = (value) => String(value ?? '').toLowerCase().replace(/[^a-z0-9
 
 // True when OGD's shown value already equals what Oracle wants.
 export function sameValue(siteValue, wanted) {
+  const siteDate = toOracleDate(siteValue);
+  if (siteDate && /^\d{4}-\d{2}-\d{2}/.test(String(wanted ?? ''))) return siteDate === String(wanted).slice(0, 10);
   return normalize(siteValue) === normalize(wanted);
 }
 
@@ -126,12 +153,15 @@ function readForm(frame, memberId) {
 
 // The member's details form: a frame the popup added that shows the member
 // and has fields. The list's own frame (search box, member IDs) never counts.
-async function findForm(page, memberId, framesBefore, timeoutMs) {
+// With wanted (Oracle columns), only a form holding one of their fields
+// counts, so a tab still loading is not mistaken for the one asked for.
+async function findForm(page, memberId, framesBefore, timeoutMs, wanted = null) {
   return waitForPopupContent(
     page,
     async (frame) => {
       if (framesBefore.has(frame)) return null;
       const form = await readForm(frame, memberId);
+      if (wanted) return form && wanted.some((column) => matchField(form.fields, column)) ? form : null;
       return form?.fields.length ? form : form?.hasEdit ? form : null;
     },
     timeoutMs,
@@ -166,22 +196,41 @@ async function fillField(frame, field, wanted) {
 
 // Pushes one member's queued changes. changes: [{ id, field, new_value }].
 // Returns [{ id, status: 'pushed' | 'failed', detail }] for every change.
+// Details (Personal tab) fields are saved first, then each other tab's
+// (Family, Service) in turn.
 export async function pushMemberChanges(page, member, changes) {
+  const details = changes.filter((change) => !PUSH_FIELDS[change.field]?.tab);
+  const outcomes = [];
+  if (details.length) outcomes.push(...(await pushOnTab(page, member, details, DETAILS_TABS)));
+  for (const tab of ['family', 'service']) {
+    const onTab = changes.filter((change) => PUSH_FIELDS[change.field]?.tab === tab);
+    if (!onTab.length) continue;
+    const wanted = [...new Set(onTab.map((change) => change.field))];
+    outcomes.push(...(await pushOnTab(page, member, onTab, [tab], wanted)));
+  }
+  return outcomes;
+}
+
+// One tab's save: fill the fields, Save, then reopen the popup and read back.
+async function pushOnTab(page, member, changes, tabLabels, wanted = null) {
   const outcome = new Map();
   const finish = (change, status, detail = null) => outcome.set(change.id, { id: change.id, status, detail });
+  const missingForm = wanted
+    ? `The member popup has no ${tabLabels[0]} tab with a ${wanted.map(fieldLabel).join(', ')} field.`
+    : 'The member popup showed no details form.';
 
   let framesBefore = new Set(page.frames());
   try {
-    framesBefore = await openMemberPopup(page, member, DETAILS_TABS);
-    let found = await findForm(page, member.memberId, framesBefore);
-    if (!found) throw new Error('The member popup showed no details form.');
+    framesBefore = await openMemberPopup(page, member, tabLabels);
+    let found = await findForm(page, member.memberId, framesBefore, undefined, wanted);
+    if (!found) throw new Error(missingForm);
 
     // Some forms open read-only behind an Edit button.
     const anyEditable = found.result.fields.some((field) => field.editable);
     if (!anyEditable && found.result.hasEdit) {
       await clickButton(found.frame, /^(edit|edit member|edit profile)$/i);
       await page.waitForTimeout(1500);
-      found = (await findForm(page, member.memberId, framesBefore)) ?? found;
+      found = (await findForm(page, member.memberId, framesBefore, undefined, wanted)) ?? found;
     }
 
     const { frame, result: form } = found;
@@ -193,7 +242,7 @@ export async function pushMemberChanges(page, member, changes) {
       else if (!field.editable) finish(change, 'failed', `OGD does not allow editing ${fieldLabel(change.field)} here.`);
       else if (sameValue(field.value, change.new_value)) finish(change, 'pushed', 'OGD already had this value.');
       else {
-        const problem = await fillField(frame, field, change.new_value);
+        const problem = await fillField(frame, field, toSiteValue(change.field, change.new_value));
         if (problem) finish(change, 'failed', problem);
         else toSave.push(change);
       }
@@ -219,8 +268,8 @@ export async function pushMemberChanges(page, member, changes) {
 
     // Reads the saved values back from a freshly opened popup.
     await closePopup(page, member.memberId, framesBefore);
-    framesBefore = await openMemberPopup(page, member, DETAILS_TABS);
-    const check = await findForm(page, member.memberId, framesBefore);
+    framesBefore = await openMemberPopup(page, member, tabLabels);
+    const check = await findForm(page, member.memberId, framesBefore, undefined, wanted);
     for (const change of toSave) {
       const field = check && matchField(check.result.fields, change.field);
       if (field && sameValue(field.value, change.new_value)) finish(change, 'pushed');
@@ -234,4 +283,87 @@ export async function pushMemberChanges(page, member, changes) {
   } finally {
     await closePopup(page, member.memberId, framesBefore);
   }
+}
+
+// Per-member step for the Members sync, in one visit: the birthday from the
+// Personal tab the popup opens on, the church wedding date from the Family
+// tab, then the household head and CLP Graduation Date from the Service tab. A birthday or wedding
+// date that cannot be read never holds up the household head, and after a few
+// members in a row where it could not be found the run stops looking, so a
+// form OGD changed cannot slow the whole sync down. An empty wedding date
+// (not married) still counts as found.
+const BIRTHDAY_WAIT_MS = 4000;
+const FAMILY_WAIT_MS = 4000;
+const GIVE_UP_AFTER = 5;
+const birthdayMisses = new WeakMap();
+const familyMisses = new WeakMap();
+const SERVICE_WAIT_MS = 3000;
+const serviceMisses = new WeakMap();
+
+// Opens the Family tab and reads its Church Wedding Date field. Resolves to
+// { found, weddingDate }; found is false when the tab or field is missing.
+async function readWeddingDate(page, member, framesBefore) {
+  const tab = await findInPopup(page, framesBefore, 'family', FAMILY_WAIT_MS);
+  if (!tab) return { found: false, weddingDate: null };
+  await tab.click({ timeout: 10000 });
+  // Waits for the Family form itself, not the Personal one still showing.
+  const found = await waitForPopupContent(
+    page,
+    async (frame) => {
+      if (framesBefore.has(frame)) return null;
+      const form = await readForm(frame, member.memberId);
+      const field = form && matchField(form.fields, 'WeddingDate');
+      return field ? { showsMember: form.showsMember, field } : null;
+    },
+    FAMILY_WAIT_MS,
+  );
+  if (!found) return { found: false, weddingDate: null };
+  return { found: true, weddingDate: toOracleDate(found.result.field.value) };
+}
+
+// Reads the Service tab's CLP Graduation Date. Resolves to { found, date }.
+async function readClpGraduationDate(page, member, framesBefore) {
+  const found = await waitForPopupContent(
+    page,
+    async (frame) => {
+      if (framesBefore.has(frame)) return null;
+      const form = await readForm(frame, member.memberId);
+      const field = form && matchField(form.fields, 'ClpGraduationDate');
+      return field ? { field } : null;
+    },
+    SERVICE_WAIT_MS,
+  );
+  if (!found) return { found: false, date: null };
+  return { found: true, date: toOracleDate(found.result.field.value) };
+}
+
+export async function readMemberInfo(page, member) {
+  let birthday = null;
+  let wedding = { found: false, weddingDate: null };
+  const missedBirthdays = birthdayMisses.get(page) ?? 0;
+  const missedFamily = familyMisses.get(page) ?? 0;
+  const tryBirthday = missedBirthdays < GIVE_UP_AFTER;
+  const tryFamily = missedFamily < GIVE_UP_AFTER;
+  const readFirstTabs = tryBirthday || tryFamily ? async (framesBefore) => {
+    if (tryBirthday) {
+      const found = await findForm(page, member.memberId, framesBefore, BIRTHDAY_WAIT_MS).catch(() => null);
+      const field = found && matchField(found.result.fields, 'Birthday');
+      birthday = field ? toOracleDate(field.value) : null;
+    }
+    if (tryFamily) wedding = await readWeddingDate(page, member, framesBefore).catch(() => wedding);
+  } : null;
+  // The CLP Graduation Date sits on the Service tab, read with the household head.
+  let clp = { found: false, date: null };
+  const missedService = serviceMisses.get(page) ?? 0;
+  const tryService = missedService < GIVE_UP_AFTER;
+  const readService = tryService ? async (framesBefore) => {
+    clp = await readClpGraduationDate(page, member, framesBefore).catch(() => clp);
+  } : null;
+  const head = await readHouseholdHead(page, member, readFirstTabs, readService);
+  if (tryBirthday) birthdayMisses.set(page, birthday ? 0 : missedBirthdays + 1);
+  if (tryFamily) familyMisses.set(page, wedding.found ? 0 : missedFamily + 1);
+  if (tryService) serviceMisses.set(page, clp.found ? 0 : missedService + 1);
+  const weddingDate = wedding.weddingDate;
+  const clpGraduationDate = clp.date;
+  return head || birthday || weddingDate || clpGraduationDate ? { head, birthday, weddingDate, clpGraduationDate } : undefined;
 }

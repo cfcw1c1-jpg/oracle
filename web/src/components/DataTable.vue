@@ -4,7 +4,11 @@ import { computed, ref, watch } from 'vue';
 
 // columns: [{ key, label, value?(row), sortable?, action?, width?, align? }]
 // Every column sorts except action columns. A slot named cell-<key> overrides
-// how a cell renders; on phones each row becomes a labelled stack.
+// how a cell renders. On phones each row becomes a card: a coloured accent
+// bar, the first column as its title, every other column on its own line
+// as "Label : value", and labelled action columns as a button row along the
+// bottom. rowTone(row) may colour the bar by meaning ('success', 'warning',
+// 'danger', 'info'); otherwise the bars take turns through a few colours.
 const props = defineProps({
   columns: { type: Array, required: true },
   rows: { type: Array, required: true },
@@ -14,6 +18,7 @@ const props = defineProps({
   selectedKey: { type: [String, Number], default: null },
   expandedKey: { type: [String, Number], default: null },
   clickable: Boolean,
+  rowTone: { type: Function, default: null },
 });
 const emit = defineEmits(['row-click']);
 
@@ -26,6 +31,21 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'bas
 
 function valueOf(column, row) {
   return column.value ? column.value(row) : row[column.key];
+}
+
+// The card's title on phones: the first column that is not a control.
+const titleKey = computed(() => props.columns.find((column) => !column.action)?.key ?? null);
+const CYCLE = ['violet', 'green', 'amber', 'red'];
+function toneOf(row, index) {
+  const tone = props.rowTone?.(row);
+  return tone ? `dt-tone-${tone}` : `dt-tone-${CYCLE[index % CYCLE.length]}`;
+}
+function cellClass(column) {
+  return {
+    'td-action': column.action,
+    'td-corner': column.action && !column.label,
+    'dt-title': column.key === titleKey.value,
+  };
 }
 
 function keyOf(row) {
@@ -96,13 +116,13 @@ defineExpose({ sortedRows });
           </tr>
         </thead>
         <tbody>
-          <template v-for="row in pageRows" :key="keyOf(row)">
+          <template v-for="(row, index) in pageRows" :key="keyOf(row)">
             <tr
-              :class="{ clickable, selected: selectedKey !== null && keyOf(row) === selectedKey }"
+              :class="[toneOf(row, index), { clickable, selected: selectedKey !== null && keyOf(row) === selectedKey }]"
               @click="clickable && emit('row-click', row)"
             >
-              <td v-for="column in columns" :key="column.key" :data-label="column.label" :class="{ 'td-action': column.action }" :style="{ textAlign: column.align }">
-                <slot :name="`cell-${column.key}`" :row="row" :value="valueOf(column, row)">{{ valueOf(column, row) ?? '—' }}</slot>
+              <td v-for="column in columns" :key="column.key" :data-label="column.label" :class="cellClass(column)" :style="{ textAlign: column.align }">
+                <div class="td-val"><slot :name="`cell-${column.key}`" :row="row" :value="valueOf(column, row)">{{ valueOf(column, row) ?? '—' }}</slot></div>
               </td>
             </tr>
             <tr v-if="expandedKey !== null && keyOf(row) === expandedKey" class="expanded">
@@ -142,30 +162,101 @@ th { text-align: left; padding: 9px 14px; font-size: 11.5px; font-weight: 500; c
 .th-sort:hover { color: var(--ink); }
 td { padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; color: var(--ink-2); }
 tbody tr:last-child td { border-bottom: 0; }
+tbody tr td { transition: background 0.18s; }
+tbody tr:hover td { background: var(--surface-hover); }
 tr.clickable { cursor: pointer; }
 tr.clickable:hover td { background: var(--surface-hover); }
 tr.selected td { background: var(--accent-soft); }
 tr.expanded td { background: var(--surface-hover); }
 .td-action { white-space: nowrap; }
+/* Desktop: the wrapper is invisible to layout, so cells behave as before. */
+.td-val { display: contents; }
 .dt-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .dt-sizes, .dt-pages { gap: 3px; }
 .dt-sizes { margin-right: 6px; }
 .dt-sizes .muted { margin-right: 4px; }
 .chip { display: inline-flex; align-items: center; justify-content: center; min-width: 27px; height: 27px; padding: 0 6px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-2); font-size: 12px; font-weight: var(--fw-medium); }
-.chip:hover:not(:disabled) { background: var(--surface-soft); }
+.chip { transition: background 0.2s, color 0.2s, transform 0.15s; }
+.chip:hover:not(:disabled) { background: var(--surface-soft); transform: translateY(-1px); }
 .chip.on { background: var(--primary); color: var(--primary-ink); }
 
 @media (max-width: 767.98px) {
+  /* ---------- Phones: each row is a card ---------- */
+  .dt-scroll { overflow: visible; padding: 12px; background: var(--surface-soft); }
   thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  table, tbody, tr, td { display: block; width: 100%; }
-  tr { padding: 10px 14px; border-bottom: 1px solid var(--line); }
-  tbody tr:last-child { border-bottom: 0; }
-  td { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; padding: 4px 0; border: 0; text-align: right !important; }
-  td::before { content: attr(data-label); color: var(--muted); font-size: 12px; text-align: left; flex: none; max-width: 45%; }
-  td:empty::after { content: '—'; }
-  td.td-action::before { content: none; }
+  table, tbody { display: block; width: 100%; }
+
+  tbody tr:not(.expanded) {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    margin: 0 0 12px;
+    padding: 14px 16px 14px 20px;
+    background: var(--surface);
+    border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 18px rgba(15, 23, 42, 0.06);
+    overflow: hidden;
+  }
+  tbody tr:not(.expanded)::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--tone, var(--accent)); }
+  tbody tr:last-child { margin-bottom: 0; }
+  tbody tr:hover td, tr.clickable:hover td { background: none; }
+  tr.clickable:active { transform: scale(0.995); }
+  tr.selected { box-shadow: 0 0 0 2px var(--tone, var(--accent)), 0 6px 18px rgba(15, 23, 42, 0.08) !important; }
+
+  .dt-tone-violet { --tone: #a855f7; }
+  .dt-tone-green { --tone: #22c55e; }
+  .dt-tone-amber { --tone: #f59e0b; }
+  .dt-tone-red { --tone: #ef4444; }
+  .dt-tone-success { --tone: var(--success); }
+  .dt-tone-warning { --tone: #f59e0b; }
+  .dt-tone-danger { --tone: var(--danger); }
+  .dt-tone-info { --tone: var(--info); }
+  .dt-tone-neutral { --tone: #94a3b8; }
+
+  /* A field: one line each, "Label : value"; long values wrap under themselves. */
+  td { display: grid; grid-template-columns: minmax(92px, 36%) auto minmax(0, 1fr); column-gap: 8px; align-items: baseline; min-width: 0; padding: 0; border: 0; background: none !important; text-align: left !important; color: var(--ink); font-size: 14px; line-height: 1.45; }
+  td::before { content: attr(data-label); grid-column: 1; color: var(--muted); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+  td::after { content: ':'; grid-column: 2; grid-row: 1; color: var(--muted); font-weight: 600; }
+  td > .td-val { grid-column: 3; grid-row: 1; }
+  td[data-label=""]::before, td[data-label=""]::after, td:not([data-label])::before, td:not([data-label])::after { content: none; }
+  td[data-label=""] > .td-val, td:not([data-label]) > .td-val { grid-column: 1 / -1; }
+  td.dt-title::after, td.td-corner::after, td.td-action::after, tr.expanded td::after { content: none; }
+  td.dt-title > .td-val, td.td-action > .td-val, tr.expanded td > .td-val { grid-column: auto; grid-row: auto; }
+  .td-val { display: block; min-width: 0; overflow-wrap: anywhere; }
+  .td-val:empty::after { content: '—'; color: var(--muted); }
+  .td-val :deep(.row) { flex-wrap: wrap; }
+  .td-val :deep(.grow) { min-width: 0; }
+  /* Show every value in full: nothing is cut off or kept on one line. */
+  td:not(.td-action) .td-val, td:not(.td-action) .td-val :deep(*) { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; -webkit-line-clamp: unset !important; line-clamp: none !important; max-width: 100%; overflow-wrap: anywhere; }
+  td:not(.td-action) .td-val :deep(.pill) { display: inline-flex; margin: 2px 4px 2px 0; line-height: 1.3; }
+  td:not(.td-action) .td-val :deep(.muted), td:not(.td-action) .td-val :deep(.tiny), td:not(.td-action) .td-val :deep(.small) { font-size: 12.5px; }
+
+  /* The title: the first column, large, across the card. */
+  td.dt-title { display: block; grid-column: 1 / -1; margin-bottom: 2px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  td.dt-title::before { content: none; }
+  td.dt-title .td-val { color: var(--ink); font-size: 16px; font-weight: 600; line-height: 1.3; }
+  td.dt-title .td-val :deep(.muted), td.dt-title .td-val :deep(.tiny), td.dt-title .td-val :deep(.small) { font-size: 12.5px; font-weight: 400; color: var(--muted); }
+
+  /* Unlabelled controls (tick boxes, expand arrows) sit in the top-right corner. */
+  td.td-corner { display: block; position: absolute; top: 10px; right: 10px; width: auto; z-index: 1; }
+  td.td-corner::before { content: none; }
+  tr:has(td.td-corner) td.dt-title { padding-right: 40px; }
+
+  /* Labelled actions: a button row along the bottom; buttons wrap, never overlap. */
+  td.td-action:not(.td-corner) { display: block; grid-column: 1 / -1; margin-top: 4px; padding-top: 12px; border-top: 1px dashed var(--line); white-space: normal; }
+  td.td-action:not(.td-corner)::before { content: none; }
+  td.td-action:not(.td-corner) .td-val { width: 100%; }
+  td.td-action:not(.td-corner) .td-val > :deep(*) { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+  td.td-action:not(.td-corner) .td-val :deep(.btn) { flex: 1 1 calc(50% - 8px); min-width: 0; min-height: 40px; justify-content: center; white-space: normal; text-align: center; line-height: 1.2; }
+  td.td-action:not(.td-corner) .td-val :deep(.link-btn) { min-height: 36px; }
+
+  /* The open details of a row: a softer card joined to the one above. */
+  tr.expanded { display: block; margin: -8px 0 12px; padding: 14px 16px; background: var(--surface); border-radius: 0 0 14px 14px; border-top: 1px dashed var(--line); box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06); }
+  tr.expanded td { display: block; padding: 0; }
   tr.expanded td::before { content: none; }
-  tr.expanded td { display: block; text-align: left !important; }
-  td.td-action { justify-content: flex-start; flex-wrap: wrap; padding-top: 8px; }
+
+  .dt-foot { justify-content: center; }
+  .dt-foot > .row { justify-content: center; }
 }
 </style>

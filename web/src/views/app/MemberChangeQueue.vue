@@ -219,7 +219,7 @@ onBeforeUnmount(() => supabase.removeChannel(channel));
         </div>
 
         <template v-if="expandedGroup === group.key">
-          <div v-for="request in group.items" :key="request.id" class="item" :class="{ rejected: request.status === 'rejected' }">
+          <div v-for="request in group.items" :key="request.id" class="item" :class="[`tone-${CHANGE_STATUS[request.status]?.tone || 'neutral'}`, { rejected: request.status === 'rejected' }]">
             <div class="item-row" role="button" tabindex="0" @click="expandedId = expandedId === request.id ? null : request.id" @keydown.enter="expandedId = expandedId === request.id ? null : request.id">
               <div class="item-member"><p class="strong clamp">{{ memberName(request) || 'Unknown Member' }}</p><p class="muted small">ID: {{ request.member_id }}</p></div>
               <div class="item-changes"><p class="strong">{{ changeCount(request) }} Field{{ changeCount(request) === 1 ? '' : 's' }}</p><p class="muted small clamp">{{ Object.keys(request.changes || {}).join(', ') || 'No fields changed' }}</p></div>
@@ -290,6 +290,27 @@ onBeforeUnmount(() => supabase.removeChannel(channel));
 .select.sm { width: auto; padding: 4px 8px; font-size: 12px; }
 @media (max-width: 767.98px) {
   .item-row, .diff { padding-left: 16px; padding-right: 16px; }
-  .item-member, .item-date, .item-actions { width: auto; }
+  /* Card: name | status, then the fields, then date | actions, right edge shared. */
+  .item-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+  .item-member { grid-area: 1 / 1; width: auto; }
+  .item-row > .pill { grid-area: 1 / 2; justify-self: end; }
+  .item-changes { grid-area: 2 / 1 / 3 / 3; min-width: 0; }
+  .item-date { grid-area: 3 / 1; width: auto; }
+  .item-actions { grid-area: 3 / 2; width: auto; justify-self: end; justify-content: flex-end; text-align: right; }
+  .item-row > svg { display: none; }
+
+  /* Each request is a card with a status-coloured accent bar, like the tables. */
+  .item { position: relative; margin: 10px 12px; border: 0; border-radius: 14px; background: var(--surface); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 18px rgba(15, 23, 42, 0.06); overflow: hidden; }
+  .item::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--tone, var(--accent)); }
+  .item.tone-success { --tone: var(--success); }
+  .item.tone-warning { --tone: #f59e0b; }
+  .item.tone-danger { --tone: var(--danger); }
+  .item.tone-info { --tone: var(--info); }
+  .item-row { padding: 14px 16px 14px 20px; }
+  .item-member .strong { font-size: 15px; }
+  .item-changes { padding-top: 8px; border-top: 1px solid var(--line); }
+  .item-actions { gap: 8px; }
+  .item-actions .act { width: 40px; height: 40px; }
+  .diff { padding-left: 20px; border-top: 1px dashed var(--line); }
 }
 </style>

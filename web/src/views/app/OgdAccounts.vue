@@ -1,5 +1,5 @@
 <script setup>
-import { ArrowRight, Check, ChevronDown, ChevronUp, Info, KeyRound, LogIn, RefreshCw, Trash2, Undo2, UploadCloud } from 'lucide-vue-next';
+import { ArrowRight, ChevronDown, ChevronUp, GraduationCap, Info, KeyRound, LogIn, RefreshCw, Square, Trash2, Undo2, UploadCloud } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import AppModal from '@/components/AppModal.vue';
 import DataTable from '@/components/DataTable.vue';
@@ -13,14 +13,21 @@ import { FAILURE_MESSAGES, fetchOgdChanges, fetchOgdChapters, pushOgdChanges, ru
 
 const props = defineProps({ scopes: { type: Array, required: true } });
 
+// OGD is reached by signing in to the CFC Members Portal and continuing to
+// One Global Data. MSG and Chapter Heads use their own portal account, so the
+// Gmail that receives its OTP is set on the same tab. Sector only sees status.
 const COPY = {
-  accounts: {
-    tab: 'OGD Login', subtitle: 'Set the One Global Data username and password for each chapter.', column: 'OGD Username',
-    identifierLabel: 'OGD username', passwordLabel: 'OGD password', hint: 'Username used at cfcglobaldata.com', waiting: 'Waiting for Gmail', type: 'text', maxIdentifier: 50, maxPassword: 50, passwordHint: '',
+  accounts: { tab: 'Logins', subtitle: 'Set your own Members Portal login, and the Gmail that receives its OTP, for each chapter. Everyone keeps their own (a Chapter Head and the MSG of one chapter each set theirs), and OGD tasks you start use yours.' },
+  sector: { tab: 'Status', subtitle: 'See whether each chapter can sign in to OGD.' },
+};
+const CREDENTIALS = {
+  ogd: {
+    button: 'Portal login', title: 'Members Portal login', identifierLabel: 'Member ID or username', passwordLabel: 'Members Portal password',
+    hint: 'Used at membersportal.couplesforchristglobal.org', type: 'text', maxIdentifier: 50, maxPassword: 50, passwordHint: '',
   },
-  sector: {
-    tab: 'Gmail', subtitle: "Assign each chapter's Gmail account and check whether it can sign in to OGD.", column: 'Gmail',
-    identifierLabel: 'Gmail address', passwordLabel: 'Gmail App Password', hint: 'chapter@gmail.com', waiting: 'Waiting for MSG', type: 'email', maxIdentifier: 254, maxPassword: 40, passwordHint: '16-character App Password',
+  gmail: {
+    button: 'Gmail', title: 'Gmail for the OTP', identifierLabel: 'Gmail address', passwordLabel: 'Gmail App Password',
+    hint: 'The Gmail the Members Portal sends your OTP to', type: 'email', maxIdentifier: 254, maxPassword: 40, passwordHint: '16-character App Password',
   },
 };
 const STATUS = {
@@ -32,15 +39,16 @@ const SYNC_STATUS = {
   failed: { label: 'Sync failed', tone: 'danger' }, syncing: { label: 'Syncing…', tone: 'info' },
 };
 const GUIDE_STEPS = [
-  { text: "Sign in to the chapter's Gmail account in your browser." },
+  { text: 'Sign in, in your browser, to the Gmail account your Members Portal account sends its OTP to.' },
   { text: 'Turn on 2-Step Verification for that account.', link: 'Open Google Account security', url: 'https://myaccount.google.com/security' },
   { text: 'Go to App Passwords, enter a name such as "OGD Portal", and create it.', link: 'Open App Passwords', url: 'https://myaccount.google.com/apppasswords' },
   { text: 'Copy the 16-character password Google shows. It is displayed only once.' },
-  { text: 'In the table below, choose "Set up" on the chapter, then enter the Gmail address and the App Password. Do not use the normal Gmail password.' },
-  { text: 'Once MSG has set the OGD Account for that chapter, choose "Test Login".' },
+  { text: 'In the table below, choose "Gmail" on the chapter, then enter the Gmail address and the App Password. Do not use the normal Gmail password.' },
+  { text: 'Choose "Portal login" and enter your Members Portal Member ID (or username) and password, then choose "Test Login".' },
 ];
 const GUIDE_NOTES = [
-  'IMAP needs no setup. Gmail keeps it turned on, and this app uses it to read the OTP email.',
+  'IMAP needs no setup. Gmail keeps it turned on, and this app uses it to read the Members Portal OTP email.',
+  'If the Members Portal stops asking for an OTP, the Gmail is simply not used.',
   "Changing the Gmail account's password cancels its App Passwords. Create a new one and save it here.",
   'App Passwords may not be available on work or school accounts, or on accounts using Advanced Protection or security keys only.',
 ];
@@ -52,30 +60,39 @@ const loadState = reactive({ status: 'loading', message: '' });
 const search = ref('');
 const isGuideOpen = ref(true);
 const editing = ref(null);
-const form = reactive({ identifier: '', password: '', error: '', isSaving: false });
+// Others in the chapter with their own OGD logins saved.
+function teammatesTitle(row) {
+  return row.teammates.map((person) => `${person.name}${person.role ? ` (${person.role})` : ''}: ${person.ready ? (person.status === 'connected' ? 'signed in to OGD' : 'logins saved') : 'logins not finished'}`).join('\n');
+}
+
+const form = reactive({ credential: 'ogd', identifier: '', password: '', error: '', isSaving: false });
+const formCopy = computed(() => CREDENTIALS[form.credential]);
 const testingIds = ref(new Set());
 const syncingIds = ref(new Set());
 const notice = ref('');
 
 function setupLabel(row) {
-  if (!row.ownConfigured) return 'Not set';
-  return row.otherConfigured ? 'Ready' : copy.value.waiting;
+  if (!row.ownConfigured) return row.otherConfigured ? 'Waiting for portal login' : 'Not set';
+  return row.otherConfigured ? 'Ready' : 'Waiting for Gmail';
+}
+
+function isSaved(row, credential) {
+  return credential === 'ogd' ? row.ownConfigured : row.otherConfigured;
 }
 
 const columns = computed(() => [
-  { key: 'sector', label: 'Sector' },
-  { key: 'chapter', label: 'Chapter' },
-  { key: 'identifier', label: copy.value.column },
+  // Sorted by sector, then chapter.
+  { key: 'chapter', label: 'Chapter', value: (row) => `${row.sector ?? ''} ${row.chapter}`, width: '18%' },
+  { key: 'accounts', label: 'Accounts', value: (row) => row.ogdUsername ?? '', width: '24%' },
   { key: 'setup', label: 'Setup', value: setupLabel },
-  { key: 'status', label: 'OGD Status', value: (row) => STATUS[row.status].label },
-  { key: 'lastAttemptAt', label: 'Last Attempt' },
-  { key: 'memberSync', label: 'Members Sync', value: (row) => row.memberSync?.syncedAt ?? '' },
-  { key: 'actions', label: 'Actions', action: true },
+  { key: 'status', label: 'OGD Status', value: (row) => STATUS[row.status].label, width: '190px' },
+  { key: 'memberSync', label: 'Last Sync', value: (row) => row.memberSync?.syncedAt ?? '', width: '210px' },
+  { key: 'actions', label: 'Actions', action: true, width: '316px' },
 ]);
 
 const visibleRows = computed(() => {
   const query = search.value.trim().toLowerCase();
-  return query ? rows.value.filter((row) => [row.sector, row.cluster, row.chapter, row.identifier].some((value) => value?.toLowerCase().includes(query))) : rows.value;
+  return query ? rows.value.filter((row) => [row.sector, row.cluster, row.chapter, row.identifier, row.ogdUsername, row.gmailAddress].some((value) => value?.toLowerCase().includes(query))) : rows.value;
 });
 
 let loadToken = 0;
@@ -85,6 +102,7 @@ async function load() {
     const chapters = await fetchOgdChapters(scope.value);
     if (token !== loadToken) return;
     rows.value = chapters;
+    applyBackgroundState(chapters);
     chapters.forEach(trackEta);
     Object.assign(loadState, { status: 'success', message: '' });
   } catch (error) {
@@ -98,9 +116,10 @@ watch(scope, () => {
   load();
 });
 
-function openEdit(row) {
+function openEdit(row, credential) {
   editing.value = row;
-  Object.assign(form, { identifier: row.identifier ?? '', password: '', error: '', isSaving: false });
+  const identifier = credential === 'ogd' ? row.ogdUsername : row.gmailAddress;
+  Object.assign(form, { credential, identifier: identifier ?? '', password: '', error: '', isSaving: false });
 }
 
 async function saveCredential() {
@@ -111,7 +130,7 @@ async function saveCredential() {
   form.isSaving = true;
   form.error = '';
   try {
-    await saveOgdCredential({ scope: scope.value, areaId: editing.value.areaId, identifier: form.identifier, password: form.password });
+    await saveOgdCredential({ scope: scope.value, credential: form.credential, areaId: editing.value.areaId, identifier: form.identifier, password: form.password });
     editing.value = null;
     load();
   } catch (error) {
@@ -142,65 +161,86 @@ async function testLogin(row) {
   }
 }
 
-// Each run signs in and works for a few minutes. Household heads need a popup
-// per member, so the server answers more: true until the last page is done
-// and this keeps starting the next run. Leaving the page stops the loop; the
-// next Sync Members resumes from the saved page.
-const MAX_SYNC_RUNS = 60;
+// Syncs run on the server in the background: Sync Members or Sync Formations
+// only starts one, the server keeps starting its next run until it is done,
+// and this page reads the progress it saves. Closing the page does not stop
+// it; Stop ends it after the current run.
 // The server writes progress every few seconds; this re-reads it while a sync runs.
 const PROGRESS_POLL_MS = 4000;
-// A run that could not sign in is tried again after OGD's one-minute spacing
-// between logins, a few times in a row, so a sync isn't lost to a hiccup. Wrong
-// credentials and Gmail problems still stop the sync straight away.
-const RETRYABLE_FAILURES = new Set(['unexpected_page', 'automation_error', 'members_page_unexpected', 'otp_not_found']);
-const MAX_SIGN_IN_RETRIES = 3;
-const RETRY_WAIT_MS = 65 * 1000;
 const syncRuns = ref({});
+const syncingParts = ref({});
 const syncWaiting = ref({});
+const startingIds = ref(new Set());
+const stoppingIds = ref(new Set());
 let isMounted = true;
 let pollTimer = null;
 
+// Also re-reads while a chapter is signing in to OGD for another task (an
+// Activities sync, a push, someone else's test), so its buttons come back on
+// their own when that sign-in ends instead of staying greyed out.
 function updatePolling() {
-  if (syncingIds.value.size && !pollTimer) pollTimer = setInterval(load, PROGRESS_POLL_MS);
-  if (!syncingIds.value.size && pollTimer) {
+  const shouldPoll = syncingIds.value.size > 0 || rows.value.some((row) => row.status === 'running');
+  if (shouldPoll && !pollTimer) pollTimer = setInterval(load, PROGRESS_POLL_MS);
+  if (!shouldPoll && pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;
   }
 }
 
-async function syncMembers(row) {
+function isBackgroundActive(row) {
+  const background = row.memberSync?.background;
+  return Boolean(background && !background.stalled);
+}
+
+// Rebuilds which chapters are syncing from what the server reports.
+function applyBackgroundState(chapters) {
+  const active = chapters.filter(isBackgroundActive);
+  const next = new Set([...active.map((row) => row.areaId), ...startingIds.value]);
+  syncingIds.value.forEach((areaId) => {
+    if (!next.has(areaId)) resetEta(areaId);
+  });
+  syncingIds.value = next;
+  syncRuns.value = Object.fromEntries(active.map((row) => [row.areaId, row.memberSync.background.run]));
+  syncingParts.value = Object.fromEntries(active.map((row) => [row.areaId, row.memberSync.background.part]));
+  syncWaiting.value = Object.fromEntries(active.filter((row) => row.memberSync.progress?.stage === 'retry_wait').map((row) => [row.areaId, true]));
+  stoppingIds.value = new Set(active.filter((row) => row.memberSync.background.state === 'stopping').map((row) => row.areaId));
+  updatePolling();
+}
+
+function setStarting(areaId, isStarting) {
+  const next = new Set(startingIds.value);
+  if (isStarting) next.add(areaId);
+  else next.delete(areaId);
+  startingIds.value = next;
+}
+
+// part: 'info' (Members list and household heads) or 'formations'. Each is
+// started on its own and resumes from its own page.
+async function syncMembers(row, part) {
   notice.value = '';
   resetEta(row.areaId);
+  setStarting(row.areaId, true);
+  syncingParts.value = { ...syncingParts.value, [row.areaId]: part };
   setSyncing(row.areaId, true);
   try {
-    let retries = 0;
-    for (let run = 1; run <= MAX_SYNC_RUNS && isMounted; run += 1) {
-      syncRuns.value = { ...syncRuns.value, [row.areaId]: run };
-      let result;
-      try {
-        result = await syncOgdMembers({ scope: scope.value, areaId: row.areaId });
-      } catch (error) {
-        if (error.status !== 429 || retries >= MAX_SIGN_IN_RETRIES) throw error;
-        result = { status: 'failed', failureCode: 'cooldown' };
-      }
-      const canRetry = result.status === 'failed' && (result.failureCode === 'cooldown' || RETRYABLE_FAILURES.has(result.failureCode));
-      if (canRetry && retries < MAX_SIGN_IN_RETRIES) {
-        retries += 1;
-        await waitBeforeRetry(row.areaId);
-        continue;
-      }
-      if (result.status !== 'failed') retries = 0;
-      if (!result.more) break;
-    }
+    await syncOgdMembers({ scope: scope.value, areaId: row.areaId, part });
   } catch (error) {
     notice.value = `${row.chapter}: ${error.message}`;
   } finally {
-    const { [row.areaId]: _, ...rest } = syncRuns.value;
-    syncRuns.value = rest;
-    const { [row.areaId]: __, ...waiting } = syncWaiting.value;
-    syncWaiting.value = waiting;
-    setSyncing(row.areaId, false);
-    resetEta(row.areaId);
+    setStarting(row.areaId, false);
+    if (isMounted) await load();
+  }
+}
+
+// The first press stops after the current run; pressing again (Force stop)
+// clears the sync at once.
+async function stopSync(row) {
+  stoppingIds.value = new Set([...stoppingIds.value, row.areaId]);
+  try {
+    await syncOgdMembers({ scope: scope.value, areaId: row.areaId, action: 'stop' });
+  } catch (error) {
+    notice.value = `${row.chapter}: ${error.message}`;
+  } finally {
     if (isMounted) load();
   }
 }
@@ -282,20 +322,6 @@ function trackEta(row) {
   etaText.value = { ...etaText.value, [row.areaId]: estimateTimeLeft(stats, progress) };
 }
 
-function timeLeftLabel(row) {
-  const text = etaText.value[row.areaId];
-  if (!text) return syncingIds.value.has(row.areaId) ? 'Working out the time left…' : '';
-  const part = currentPart(row);
-  return part === 'info' ? `${text[0].toUpperCase()}${text.slice(1)} for Member info, then Formations.` : `${text[0].toUpperCase()}${text.slice(1)} for Formations.`;
-}
-
-async function waitBeforeRetry(areaId) {
-  syncWaiting.value = { ...syncWaiting.value, [areaId]: Date.now() + RETRY_WAIT_MS };
-  await new Promise((resolve) => setTimeout(resolve, RETRY_WAIT_MS));
-  const { [areaId]: _, ...rest } = syncWaiting.value;
-  syncWaiting.value = rest;
-}
-
 function setSyncing(areaId, isSyncing) {
   const next = new Set(syncingIds.value);
   if (isSyncing) next.add(areaId);
@@ -304,21 +330,42 @@ function setSyncing(areaId, isSyncing) {
   updatePolling();
 }
 
-const STAGE_LABELS = { signing_in: 'Signing in to OGD…', reading: 'Reading members', saving: 'Saving to Oracle…', skipping: 'Going back to where it stopped' };
-// The server syncs Member info (list + household heads) first, then Formations.
-const SYNC_PARTS = [
-  { key: 'info', label: 'Member info' },
-  { key: 'formations', label: 'Formations' },
-];
+const STAGE_LABELS = {
+  queued: 'Starting the next run…', signing_in: 'Signing in to OGD…', reading: 'Reading members', saving: 'Saving to Oracle…',
+  skipping: 'Going back to where it stopped', retry_wait: 'Sign-in failed, trying again in about a minute…',
+};
+// Members (list + household heads) and Formations sync separately.
+const SYNC_PARTS = { info: 'Members', formations: 'Formations' };
 
 function currentPart(row) {
-  return row.memberSync?.progress?.part ?? row.memberSync?.part ?? 'info';
+  return syncingParts.value[row.areaId] ?? row.memberSync?.progress?.part ?? row.memberSync?.part ?? 'info';
 }
 
-function partState(row, key) {
-  const current = SYNC_PARTS.findIndex((part) => part.key === currentPart(row));
-  const index = SYNC_PARTS.findIndex((part) => part.key === key);
-  return index < current ? 'done' : index === current ? 'active' : 'pending';
+// The pill's tooltip carries the detail the cell no longer shows.
+function loginDetail(row) {
+  if (row.status === 'failed') return [FAILURE_MESSAGES[row.failureCode], row.statusDetail].filter(Boolean).join(' ');
+  return row.statusDetail ?? '';
+}
+
+function syncPill(sync) {
+  if (sync.background?.stalled) return { label: 'Sync stopped', tone: 'danger' };
+  return SYNC_STATUS[sync.status];
+}
+
+function syncDetail(sync) {
+  const parts = [];
+  if (sync.background?.stalled) parts.push(`The background ${SYNC_PARTS[sync.background.part] ?? ''} sync stopped unexpectedly. Start it again to continue.`);
+  if (sync.status === 'failed' && FAILURE_MESSAGES[sync.failureCode]) parts.push(FAILURE_MESSAGES[sync.failureCode]);
+  if (sync.statusDetail) parts.push(sync.statusDetail);
+  parts.push(...resumeNotes(sync));
+  return parts.join(' ');
+}
+
+// "Members continues from page 4" for each sync that stopped part-way.
+function resumeNotes(sync) {
+  return [['info', sync.infoNextPage], ['formations', sync.formationsNextPage]]
+    .filter(([, page]) => page > 1)
+    .map(([part, page]) => `${SYNC_PARTS[part]} continues from page ${page}.`);
 }
 
 // Percent for the bar, or null while the total is unknown (indeterminate bar).
@@ -333,7 +380,8 @@ function progressLabel(row) {
   const progress = row.memberSync?.progress;
   const run = syncRuns.value[row.areaId];
   const runText = run > 1 ? ` · run ${run}` : '';
-  if (syncWaiting.value[row.areaId]) return `Sign-in failed, trying again in about a minute…${runText}`;
+  if (stoppingIds.value.has(row.areaId)) return `Stopping after this run…${runText}`;
+  if (syncWaiting.value[row.areaId]) return `${STAGE_LABELS.retry_wait}${runText}`;
   if (!progress) return `Starting…${runText}`;
   if (progress.stage === 'skipping') return `${STAGE_LABELS.skipping} · page ${progress.page ?? '…'}${runText}`;
   if (progress.stage !== 'reading') return `${STAGE_LABELS[progress.stage] ?? 'Working…'}${runText}`;
@@ -350,7 +398,7 @@ function progressLabel(row) {
 const FIELD_LABELS = {
   Lastname: 'Last name', Firstname: 'First name', Status: 'Status', SpouseName: 'Spouse',
   Phone: 'Phone', MobileNo: 'Mobile #', Email: 'Email', PastoralService: 'Pastoral service', AreaName: 'Area',
-  NameOfHouseholdHead: 'Household head', YearRegistered: 'Year registered',
+  NameOfHouseholdHead: 'Household head', YearRegistered: 'Year registered', Birthday: 'Birthday', WeddingDate: 'Church wedding date', ClpGraduationDate: 'CLP graduation date',
 };
 // Talks ticked in PFO Trainings or Assign to Talks are queued by their
 // training column; they show as "CLPT 2 talk" and Ticked / Not ticked.
@@ -502,6 +550,13 @@ function pushStatus(row) {
 }
 
 // Each run signs in once and pushes as many members as fit; the server says
+// A push run that could not sign in is tried again after OGD's one-minute
+// spacing between logins, a few times in a row. Wrong credentials and Gmail
+// problems still stop it straight away.
+const RETRYABLE_FAILURES = new Set(['unexpected_page', 'automation_error', 'members_page_unexpected', 'otp_not_found', 'sso_failed']);
+const MAX_SIGN_IN_RETRIES = 3;
+const RETRY_WAIT_MS = 65 * 1000;
+
 // more: true when changes are left over and this starts the next run.
 async function pushChanges(row) {
   const count = changeCount(row.areaId);
@@ -569,9 +624,9 @@ onBeforeUnmount(() => {
       <button v-for="item in scopes" :key="item" class="tab" :class="{ active: item === scope }" role="tab" :aria-selected="item === scope" @click="scope = item">{{ COPY[item].tab }}</button>
     </div>
 
-    <section v-if="scope === 'sector'" class="card guide">
+    <section v-if="scope === 'accounts'" class="card guide">
       <button class="guide-head" :aria-expanded="isGuideOpen" @click="isGuideOpen = !isGuideOpen">
-        <Info :size="18" /><span class="grow">How to connect a chapter's Gmail (App Password + IMAP)</span><component :is="isGuideOpen ? ChevronUp : ChevronDown" :size="16" />
+        <Info :size="18" /><span class="grow">How to connect your Gmail for the Members Portal OTP (App Password + IMAP)</span><component :is="isGuideOpen ? ChevronUp : ChevronDown" :size="16" />
       </button>
       <div v-if="isGuideOpen" class="guide-body">
         <ol>
@@ -591,61 +646,70 @@ onBeforeUnmount(() => {
         <p class="text-danger">{{ loadState.message }}</p>
         <div><button class="btn btn-sm" @click="load">Try again</button></div>
       </div>
-      <DataTable v-else :columns="columns" :rows="visibleRows" row-key="areaId" :initial-sort="{ key: 'sector', ascending: true }" :empty-text="rows.length ? 'No chapters match your search.' : 'No chapters are assigned to your account yet.'">
-        <template #cell-sector="{ value }">{{ value || '—' }}</template>
-        <template #cell-chapter="{ value }"><span class="strong">{{ value }}</span></template>
-        <template #cell-identifier="{ value }">{{ value || 'Not set' }}</template>
-        <template #cell-status="{ row }">
-          <div class="status">
-            <span class="pill" :class="STATUS[row.status].tone">{{ STATUS[row.status].label }}</span>
-            <p v-if="row.status === 'failed' && FAILURE_MESSAGES[row.failureCode]" class="small text-danger">{{ FAILURE_MESSAGES[row.failureCode] }}</p>
-            <p v-if="row.statusDetail" class="muted tiny">{{ row.statusDetail }}</p>
-            <p v-if="row.lastSuccessAt" class="muted tiny">Last success: {{ formatDateTime(row.lastSuccessAt) }}</p>
+      <DataTable v-else :columns="columns" :rows="visibleRows" row-key="areaId" :initial-sort="{ key: 'chapter', ascending: true }" :empty-text="rows.length ? 'No chapters match your search.' : 'No chapters are assigned to your account yet.'">
+        <template #cell-chapter="{ row }">
+          <div class="chapter-cell">
+            <span class="strong">{{ row.chapter }}</span>
+            <span class="muted tiny">{{ row.sector || 'No sector' }}</span>
           </div>
         </template>
-        <template #cell-lastAttemptAt="{ value }"><span class="nowrap">{{ formatDateTime(value) }}</span></template>
+        <template #cell-accounts="{ row }">
+          <div class="chapter-cell">
+            <span class="tiny account"><span class="muted">{{ scope === 'accounts' ? 'Your portal:' : 'Portal:' }}</span> {{ row.ogdUsername || 'Not set' }}</span>
+            <span class="tiny account"><span class="muted">{{ scope === 'accounts' ? 'Your Gmail:' : 'Gmail:' }}</span> {{ row.gmailAddress || 'Not set' }}</span>
+            <span v-if="row.loginOwner" class="tiny account"><span class="muted">Login of:</span> {{ row.loginOwner }}</span>
+            <span v-if="row.teammates?.length" class="tiny account teammates" :title="teammatesTitle(row)"><span class="muted">Also set up:</span> {{ row.teammates.map((person) => person.role ? `${person.name} (${person.role})` : person.name).join(', ') }}</span>
+          </div>
+        </template>
+        <template #cell-status="{ row }">
+          <div class="status">
+            <span class="pill" :class="STATUS[row.status].tone" :title="loginDetail(row)">{{ STATUS[row.status].label }}</span>
+            <p class="muted tiny">Updated: {{ formatDateTime(row.lastAttemptAt) }}</p>
+            <p class="muted tiny">Success: {{ formatDateTime(row.lastSuccessAt) }}</p>
+          </div>
+        </template>
         <template #cell-memberSync="{ row }">
           <div class="status">
             <template v-if="syncingIds.has(row.areaId)">
-              <span class="pill info">{{ SYNC_STATUS.syncing.label }}</span>
-              <ol class="sync-parts" aria-label="Sync parts">
-                <li v-for="(part, index) in SYNC_PARTS" :key="part.key" :class="partState(row, part.key)" :aria-current="partState(row, part.key) === 'active' ? 'step' : undefined">
-                  <span class="part-dot"><Check v-if="partState(row, part.key) === 'done'" :size="10" /><template v-else>{{ index + 1 }}</template></span>{{ part.label }}
-                </li>
-              </ol>
+              <span class="pill info">Syncing {{ SYNC_PARTS[currentPart(row)] }}…</span>
               <div
                 class="progress"
                 :class="{ indeterminate: progressPercent(row.memberSync?.progress) === null }"
                 role="progressbar"
-                aria-label="Members sync progress"
+                :aria-label="`${SYNC_PARTS[currentPart(row)]} sync progress`"
                 aria-valuemin="0"
                 aria-valuemax="100"
                 :aria-valuenow="progressPercent(row.memberSync?.progress) ?? undefined"
               >
                 <div class="progress-fill" :style="{ width: `${progressPercent(row.memberSync?.progress) ?? 35}%` }" />
               </div>
-              <p class="muted tiny">{{ progressLabel(row) }}</p>
-              <p class="tiny strong-ish" aria-live="polite">{{ timeLeftLabel(row) }}</p>
-              <p class="muted tiny">Keep this page open until it finishes.</p>
+              <p class="muted tiny" aria-live="polite">{{ progressLabel(row) }}{{ etaText[row.areaId] ? ` · ${etaText[row.areaId]}` : '' }}</p>
             </template>
             <template v-else-if="row.memberSync">
-              <span class="pill" :class="SYNC_STATUS[row.memberSync.status].tone">{{ SYNC_STATUS[row.memberSync.status].label }}</span>
-              <p v-if="row.memberSync.status === 'failed' && FAILURE_MESSAGES[row.memberSync.failureCode]" class="small text-danger">{{ FAILURE_MESSAGES[row.memberSync.failureCode] }}</p>
-              <p v-if="row.memberSync.statusDetail" class="muted tiny">{{ row.memberSync.statusDetail }}</p>
-              <p class="muted tiny">{{ formatDateTime(row.memberSync.syncedAt) }}</p>
+              <span class="pill" :class="syncPill(row.memberSync).tone" :title="syncDetail(row.memberSync)">{{ syncPill(row.memberSync).label }}</span>
+              <p class="muted tiny">Updated: {{ formatDateTime(row.memberSync.syncedAt) }}</p>
             </template>
-            <span v-else class="muted small">Never synced</span>
+            <span v-else class="pill">Never synced</span>
           </div>
         </template>
         <template #cell-actions="{ row }">
-          <div class="row">
-            <button class="link-btn" @click="openEdit(row)"><KeyRound :size="13" />{{ row.ownConfigured ? 'Change' : 'Set up' }}</button>
-            <span v-if="testingIds.has(row.areaId) || syncingIds.has(row.areaId) || pushingIds.has(row.areaId)" class="spinner sm" role="status" :aria-label="pushingIds.has(row.areaId) ? 'Pushing to OGD' : 'Working'" />
-            <span v-if="pushingIds.has(row.areaId)" class="muted small" aria-live="polite">{{ pushStatus(row) }}</span>
-            <template v-else-if="row.ownConfigured && row.otherConfigured && row.status !== 'running' && !testingIds.has(row.areaId) && !syncingIds.has(row.areaId)">
-              <button class="link-btn" @click="testLogin(row)"><LogIn :size="13" />Test Login</button>
-              <button class="link-btn" @click="syncMembers(row)"><RefreshCw :size="13" />Sync Members</button>
-              <button v-if="scope === 'accounts' && changeCount(row.areaId)" class="link-btn" @click="pushChanges(row)"><UploadCloud :size="13" />Push to OGD ({{ changeCount(row.areaId) }})</button>
+          <div class="row-actions">
+            <template v-if="row.canEdit">
+              <button v-for="(item, credential) in CREDENTIALS" :key="credential" class="btn btn-sm" :title="`${isSaved(row, credential) ? 'Change' : 'Set up'} the ${item.title}`" @click="openEdit(row, credential)">
+                <KeyRound :size="13" />{{ item.button }}{{ isSaved(row, credential) ? '' : ' (set up)' }}
+              </button>
+            </template>
+            <template v-if="pushingIds.has(row.areaId)">
+              <span class="span-2 push-status muted small" aria-live="polite"><span class="spinner sm" role="status" aria-label="Pushing to OGD" />{{ pushStatus(row) }}</span>
+            </template>
+            <template v-else-if="syncingIds.has(row.areaId)">
+              <button class="btn btn-sm btn-danger" :disabled="startingIds.has(row.areaId)" :title="stoppingIds.has(row.areaId) ? 'Clears the sync now instead of waiting for the current run to end' : 'Stops after the current run'" @click="stopSync(row)"><Square :size="13" />{{ stoppingIds.has(row.areaId) ? 'Force stop' : 'Stop Sync' }}</button>
+            </template>
+            <template v-else-if="row.ownConfigured && row.otherConfigured">
+              <button class="btn btn-sm" :disabled="row.status === 'running' || testingIds.has(row.areaId)" :title="row.status === 'running' && !testingIds.has(row.areaId) ? 'Waiting: your OGD login for this chapter is in use by another task. The buttons come back when it ends.' : undefined" @click="testLogin(row)"><LogIn :size="13" />{{ testingIds.has(row.areaId) ? 'Testing…' : 'Test Login' }}</button>
+              <button class="btn btn-sm" :disabled="row.status === 'running' || testingIds.has(row.areaId)" :title="row.status === 'running' && !testingIds.has(row.areaId) ? 'Waiting: your OGD login for this chapter is in use by another task. The buttons come back when it ends.' : undefined" @click="syncMembers(row, 'info')"><RefreshCw :size="13" />Sync Members</button>
+              <button class="btn btn-sm" :disabled="row.status === 'running' || testingIds.has(row.areaId)" :title="row.status === 'running' && !testingIds.has(row.areaId) ? 'Waiting: your OGD login for this chapter is in use by another task. The buttons come back when it ends.' : undefined" @click="syncMembers(row, 'formations')"><GraduationCap :size="13" />Sync Formations</button>
+              <button v-if="scope === 'accounts' && changeCount(row.areaId)" class="btn btn-sm btn-primary span-2" :disabled="row.status === 'running' || testingIds.has(row.areaId)" :title="row.status === 'running' && !testingIds.has(row.areaId) ? 'Waiting: your OGD login for this chapter is in use by another task. The buttons come back when it ends.' : undefined" @click="pushChanges(row)"><UploadCloud :size="13" />Push to OGD ({{ changeCount(row.areaId) }})</button>
             </template>
           </div>
         </template>
@@ -692,11 +756,11 @@ onBeforeUnmount(() => {
       </DataTable>
     </section>
 
-    <AppModal v-if="editing" :title="editing.chapter" :subtitle="editing.sector || ''" :locked="form.isSaving" @close="editing = null">
+    <AppModal v-if="editing" :title="`${editing.chapter} · ${formCopy.title}`" :subtitle="editing.sector || ''" :locked="form.isSaving" @close="editing = null">
       <form class="stack" @submit.prevent="saveCredential">
-        <label class="field"><span class="field-label">{{ copy.identifierLabel }}</span><input v-model="form.identifier" class="input" :type="copy.type" :placeholder="copy.hint" :maxlength="copy.maxIdentifier" autocapitalize="none" autocomplete="off" spellcheck="false" /></label>
-        <PasswordField v-model="form.password" :label="copy.passwordLabel" :placeholder="editing.ownConfigured ? 'Enter the password again to save' : copy.passwordHint" :maxlength="copy.maxPassword" autocomplete="new-password" />
-        <p class="muted small">Stored encrypted and used only to sign this chapter in to OGD. It can't be viewed again after saving.</p>
+        <label class="field"><span class="field-label">{{ formCopy.identifierLabel }}</span><input v-model="form.identifier" class="input" :type="formCopy.type" :placeholder="formCopy.hint" :maxlength="formCopy.maxIdentifier" autocapitalize="none" autocomplete="off" spellcheck="false" /></label>
+        <PasswordField v-model="form.password" :label="formCopy.passwordLabel" :placeholder="isSaved(editing, form.credential) ? 'Enter the password again to save' : formCopy.passwordHint" :maxlength="formCopy.maxPassword" autocomplete="new-password" />
+        <p class="muted small">This is your own login for this chapter: others in the chapter keep theirs, and saving it never changes anyone else's. Stored encrypted and used only to sign in to OGD for tasks you start (or, if they have no login of their own, teammates' tasks in this chapter). It can't be viewed again after saving.</p>
         <p v-if="form.error" class="small text-danger">{{ form.error }}</p>
         <div class="row actions">
           <button type="button" class="btn" :disabled="form.isSaving" @click="editing = null">Cancel</button>
@@ -708,21 +772,30 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.chapter-cell { display: flex; flex-direction: column; gap: 2px; text-align: left; min-width: 140px; }
+.chapter-cell .account { word-break: break-all; }
+.row-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; width: min(288px, 100%); }
+.row-actions .btn { width: 100%; justify-content: flex-start; }
+.row-actions .span-2 { grid-column: 1 / -1; }
+.push-status { display: inline-flex; align-items: center; gap: 6px; }
 .guide { background: var(--accent-soft); box-shadow: none; }
 .guide-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 13px 16px; border: 0; background: none; font-size: 13.5px; font-weight: var(--fw-heading); text-align: left; }
 .guide-body { padding: 0 16px 14px; font-size: 13px; color: var(--ink-2); display: grid; gap: 8px; }
 ol, ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 .guide-body a { display: block; font-weight: var(--fw-medium); }
-.status { text-align: left; min-width: 150px; }
+.status { text-align: left; min-width: 160px; }
+.status p { margin: 3px 0 0; }
+/* Phones stack each row as label | value. Every value block lines up on the
+   right edge, and the buttons take the card's full width. */
+@media (max-width: 767.98px) {
+  .chapter-cell, .status { min-width: 0; align-items: flex-end; text-align: right; }
+  .status { display: flex; flex-direction: column; }
+  .status .progress { width: 100%; }
+  .row-actions { width: 100%; }
+  .row-actions .btn { justify-content: center; }
+}
 .tiny { font-size: 11px; margin-top: 2px; }
 .strong-ish { color: var(--ink-2); font-weight: var(--fw-medium); }
-.sync-parts { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); }
-.sync-parts li { display: inline-flex; align-items: center; gap: 5px; }
-.sync-parts li.active { color: var(--ink); font-weight: var(--fw-medium); }
-.sync-parts li.done { color: var(--success); }
-.part-dot { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; font-size: 10px; border: 1px solid currentColor; }
-.sync-parts li.active .part-dot { background: var(--accent); border-color: var(--accent); color: var(--surface); }
-.sync-parts li.done .part-dot { background: var(--success); border-color: var(--success); color: var(--surface); }
 .progress { position: relative; height: 6px; margin-top: 6px; border-radius: 999px; background: var(--accent-soft); overflow: hidden; min-width: 140px; }
 .progress-fill { height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.6s ease; }
 .progress.indeterminate .progress-fill { position: absolute; animation: progress-slide 1.4s ease-in-out infinite; }

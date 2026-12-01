@@ -243,9 +243,10 @@ export const FORMATION_STAGES = [
     marker: '🟥',
     color: '#ef4444',
     tracks: [
-      { code: 'HLT', name: 'Household Leaders Training', group: 'Household Leaders Training' },
-      { code: 'ULT', name: 'Unit Leaders Training', group: 'Unit Leaders Training' },
-      { code: 'CLT', name: 'Chapter Leaders Training', group: 'Chapter Leaders Training' },
+      // Leader trainings count only the members serving at that level.
+      { code: 'HLT', name: 'Household Leaders Training', group: 'Household Leaders Training', roles: ['HH', 'HHL'] },
+      { code: 'ULT', name: 'Unit Leaders Training', group: 'Unit Leaders Training', roles: ['UH', 'UL'] },
+      { code: 'CLT', name: 'Chapter Leaders Training', group: 'Chapter Leaders Training', roles: ['CH', 'CL'] },
       { code: 'MCR', name: 'Mission Core Retreat', group: 'Mission Core Retreats' },
       { code: 'STW', name: 'Speakers Training Workshop', group: 'Speakers Training Workshops' },
     ],
@@ -276,12 +277,69 @@ export function getRoleLabel(code) {
 }
 
 // A track is complete for a member only when every column in its group is Y.
-export function computeTrackStat(track, pfoRows, totalMembers) {
-  if (!track.group) return { tracked: false };
-  const columnIds = COLUMN_IDS_BY_GROUP[track.group] || [];
-  const completedCount = pfoRows.filter((row) => columnIds.length > 0 && columnIds.every((id) => row[id] === 'Y' || row[id] === 'y')).length;
-  return { tracked: true, completedCount, percent: totalMembers > 0 ? (completedCount / totalMembers) * 100 : 0 };
+// members: the active members in scope; every First to Fourth Year training
+// is divided by all of them. A track with roles (HLT, ULT, CLT) counts only
+// members with those roles, on both sides of the percentage.
+// pfoRows carry the member as row.members.
+export function inTrackScope(track, member) {
+  if (!member) return false;
+  if (track.roles && !track.roles.includes(normalizeRole(member.PastoralService))) return false;
+  return true;
 }
+
+//
+// mode 'complete' (default): only members who finished every talk count.
+// mode 'partial': each member counts for the share of talks done (4 of 5 talks
+// = 0.8), so credit can be fractional.
+export const COUNTING_MODES = [
+  { value: 'complete', label: 'Completed only', hint: 'A member counts only after finishing every talk; 4 of 5 talks counts as 0.' },
+  { value: 'partial', label: 'Include partial', hint: 'A member counts for the share of talks done; 4 of 5 talks counts as 0.8.' },
+];
+
+export function computeTrackStat(track, pfoRows, members, mode = 'complete') {
+  if (!track.group) return { tracked: false };
+  const eligible = members.filter((member) => inTrackScope(track, member));
+  const rows = pfoRows.filter((row) => inTrackScope(track, row.members));
+  const columnIds = COLUMN_IDS_BY_GROUP[track.group] || [];
+  let completedCount = 0;
+  let partialCount = 0;
+  let credit = 0;
+  if (columnIds.length) {
+    for (const row of rows) {
+      const done = columnIds.filter((id) => row[id] === 'Y' || row[id] === 'y').length;
+      if (done === columnIds.length) completedCount += 1;
+      else if (done > 0) partialCount += 1;
+      credit += mode === 'partial' ? done / columnIds.length : done === columnIds.length ? 1 : 0;
+    }
+  }
+  const total = eligible.length;
+  return { tracked: true, mode, completedCount, partialCount, credit, total, percent: total > 0 ? (credit / total) * 100 : 0 };
+}
+
+// The page's overall formation percentage: the average across tracked trainings.
+export function overallPercent(trackResults) {
+  const tracked = trackResults.filter((track) => track.tracked);
+  return tracked.length ? tracked.reduce((sum, track) => sum + track.percent, 0) / tracked.length : null;
+}
+
+// Members in a track's scope who have not finished it, with how many of its
+// talks each has done. Members with no PFO record have done none.
+export function trackPendingMembers(track, members, pfoRows) {
+  const columnIds = COLUMN_IDS_BY_GROUP[track.group] || [];
+  const rowsById = new Map(pfoRows.map((row) => [row.MemberIDNo, row]));
+  return members
+    .filter((member) => inTrackScope(track, member))
+    .map((member) => {
+      const row = rowsById.get(member.MemberIDNo);
+      const talksDone = row ? columnIds.filter((id) => row[id] === 'Y' || row[id] === 'y').length : 0;
+      return { ...member, talksDone, talkCount: columnIds.length };
+    })
+    .filter((member) => !member.talkCount || member.talksDone < member.talkCount)
+    .sort((a, b) => b.talksDone - a.talksDone || `${a.Lastname} ${a.Firstname}`.localeCompare(`${b.Lastname} ${b.Firstname}`));
+}
+
+// "Household Head, Household Leader, …" for a track limited to roles.
+export const trackRolesLabel = (track) => (track.roles ? track.roles.map((code) => ROLE_LABELS[code] || code).join(', ') : '');
 
 export function buildStageInsight(percentages) {
   if (percentages.length === 0) return 'No trackable modules in this stage yet.';
