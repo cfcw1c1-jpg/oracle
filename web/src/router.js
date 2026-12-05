@@ -10,7 +10,10 @@ export const router = createRouter({
     { path: '/activity-attendance', component: () => import('./views/public/ActivityAttendance.vue'), meta: { public: true } },
     { path: '/attendance-scanner', component: () => import('./views/public/AttendanceScanner.vue'), meta: { public: true } },
     { path: '/shared-materials', component: () => import('./views/public/SharedMaterials.vue'), meta: { public: true } },
-    { path: '/roulette-display', component: () => import('./views/public/RouletteDisplay.vue'), meta: { public: true } },
+    { path: '/game-display', component: () => import('./views/public/GameDisplay.vue'), meta: { public: true } },
+    // The Roulette's display link from before the other games: same screen, same token.
+    { path: '/roulette-display', component: () => import('./views/public/GameDisplay.vue'), meta: { public: true } },
+    { path: '/play', component: () => import('./views/public/GamePlay.vue'), meta: { public: true } },
     { path: '/clp-registration', component: () => import('./views/public/ClpRegistration.vue'), meta: { public: true } },
     { path: '/:tab?', component: () => import('./layouts/AppShell.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },

@@ -1,16 +1,14 @@
 <script setup>
-import {
-  Copy, Download, ExternalLink, MonitorPlay, QrCode, RefreshCw, RotateCcw, Shuffle, Undo2,
-} from 'lucide-vue-next';
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { Download, RotateCcw, Shuffle, Undo2 } from 'lucide-vue-next';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import LoadingBlock from '@/components/LoadingBlock.vue';
 import SearchInput from '@/components/SearchInput.vue';
+import LivePanel from '@/components/games/LivePanel.vue';
 import RouletteWheel from '@/components/games/RouletteWheel.vue';
+import { useGameHost } from '@/composables/useGameHost';
 import { confirmAction, exportCsv } from '@/lib/data';
 import { fetchGameActivities } from '@/lib/ogdApi';
-import { qrSvg } from '@/lib/qr';
-import { displayLink, isDisplayToken, newDisplayToken, openRouletteChannel } from '@/lib/rouletteLive';
 
 // ---------- Dates (Manila) ----------
 
@@ -46,8 +44,7 @@ function readStore() {
   }
 }
 const stored = readStore();
-const settings = reactive({ mode: 'remove', sound: true, speed: 'normal', displayToken: null, ...(stored.settings ?? {}) });
-if (!isDisplayToken(settings.displayToken)) settings.displayToken = newDisplayToken();
+const settings = reactive({ mode: 'remove', sound: true, speed: 'normal', ...(stored.settings ?? {}) });
 const perActivity = reactive(stored.perActivity ?? {});
 const selectedId = ref(stored.activityId ?? null);
 
@@ -154,7 +151,7 @@ async function onRequestSpin(options) {
   if (!params) return;
   spinning.value = true;
   currentSpin = { params, startedAt: performance.now() };
-  live?.send('spin', { ...params, entries: wheelEntries.value, title: activity.value?.name ?? '', subtitle: activitySubtitle.value });
+  host?.toScreens({ type: 'spin', ...params, entries: wheelEntries.value, title: activity.value?.name ?? '', subtitle: activitySubtitle.value });
 }
 
 function onLanded(index) {
@@ -213,16 +210,10 @@ function exportWinners() {
 // Names only go to the screen: no Member IDs.
 
 const wheelEntries = computed(() => entries.value.map((person) => ({ key: person.key, label: person.label })));
-const screenLink = computed(() => displayLink(settings.displayToken));
-const screens = ref(0);
-const liveStatus = ref('connecting');
-const showQr = ref(false);
-const copied = ref(false);
-const qrImage = computed(() => (showQr.value ? qrSvg(screenLink.value) : ''));
-let live = null;
 
 function stateMessage() {
   return {
+    game: 'roulette',
     title: activity.value?.name ?? '',
     subtitle: activitySubtitle.value,
     entries: wheelEntries.value,
@@ -233,60 +224,18 @@ function stateMessage() {
     hasActivity: Boolean(activity.value),
   };
 }
-function sendState() {
-  live?.send('state', stateMessage());
-}
-let stateTimer = 0;
-watch([wheelEntries, winnerView, () => history.value.length, activitySubtitle], () => {
-  clearTimeout(stateTimer);
-  stateTimer = setTimeout(sendState, 120);
-});
+const host = useGameHost(stateMessage);
+watch([wheelEntries, winnerView, () => history.value.length, activitySubtitle], () => host?.publish());
 
 let lastRotateAt = 0;
 function onRotate(degrees) {
   const now = performance.now();
   if (now - lastRotateAt < 50) return;
   lastRotateAt = now;
-  live?.send('rotate', { rotation: degrees });
+  host?.toScreens({ type: 'rotate', rotation: degrees });
 }
 
-function connect() {
-  live?.close();
-  screens.value = 0;
-  liveStatus.value = 'connecting';
-  live = openRouletteChannel(settings.displayToken, 'host', {
-    onMessage: (event) => { if (event === 'hello') sendState(); },
-    onStatus: (status) => {
-      liveStatus.value = status === 'SUBSCRIBED' ? 'live' : status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' ? 'error' : 'connecting';
-      if (status === 'SUBSCRIBED') sendState();
-    },
-    onScreens: (count) => { screens.value = count; },
-  });
-}
-
-async function copyLink() {
-  try {
-    await navigator.clipboard.writeText(screenLink.value);
-    copied.value = true;
-    setTimeout(() => { copied.value = false; }, 1600);
-  } catch {
-    window.prompt('Copy the display link', screenLink.value);
-  }
-}
-function newLink() {
-  if (!confirmAction('Make a new display link?', 'Screens open on the current link stop updating. Open the new link on them.')) return;
-  settings.displayToken = newDisplayToken();
-  connect();
-}
-
-onMounted(() => {
-  load();
-  connect();
-});
-onBeforeUnmount(() => {
-  clearTimeout(stateTimer);
-  live?.close();
-});
+onMounted(load);
 
 // ---------- Attendee list (leave out by hand) ----------
 
@@ -374,26 +323,7 @@ const stats = computed(() => ({
 
       <!-- Side panel: display screen, rules, draws, attendees -->
       <aside class="side">
-        <section class="card panel">
-          <div class="panel-head">
-            <h3 class="panel-title"><MonitorPlay :size="15" />Display screen</h3>
-            <span class="live-pill" :class="liveStatus">
-              <span class="dot" />{{ liveStatus === 'live' ? (screens ? `${screens} screen${screens === 1 ? '' : 's'} open` : 'No screen open') : liveStatus === 'error' ? 'Not connected' : 'Connecting…' }}
-            </span>
-          </div>
-          <p class="muted tiny">Open this link on a projector or TV. It shows the wheel only and follows every spin you make here. No sign-in needed, and Member IDs are not shown.</p>
-          <div class="link-row">
-            <input class="input link-input" :value="screenLink" readonly aria-label="Display link" @focus="$event.target.select()" />
-          </div>
-          <div class="row gap-sm wrap">
-            <button class="btn btn-sm btn-primary" @click="copyLink"><Copy :size="13" />{{ copied ? 'Copied' : 'Copy link' }}</button>
-            <a class="btn btn-sm" :href="screenLink" target="_blank" rel="noopener"><ExternalLink :size="13" />Open</a>
-            <button class="btn btn-sm" :aria-pressed="showQr" @click="showQr = !showQr"><QrCode :size="13" />QR</button>
-            <button class="btn btn-sm" title="Make a new link; screens on the old link stop updating" @click="newLink"><RefreshCw :size="13" />New link</button>
-          </div>
-          <!-- eslint-disable-next-line vue/no-v-html -->
-          <div v-if="showQr" class="qr" v-html="qrImage" />
-        </section>
+        <LivePanel v-if="host" :host="host" />
 
         <section class="card panel">
           <h3 class="panel-title">After a member is drawn</h3>
@@ -487,13 +417,6 @@ const stats = computed(() => ({
 .gap-sm { gap: 6px; }
 .wrap { flex-wrap: wrap; }
 
-.live-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: var(--fw-medium); color: var(--muted); white-space: nowrap; }
-.live-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warning); }
-.live-pill.live .dot { background: var(--success); box-shadow: 0 0 0 3px var(--success-soft); }
-.live-pill.error .dot { background: var(--danger); }
-.link-input { width: 100%; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.qr { display: flex; justify-content: center; padding: 8px; background: #fff; border-radius: var(--radius-md); }
-.qr :deep(svg) { width: 200px; height: 200px; }
 
 .history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 280px; overflow-y: auto; }
 .history li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; transition: background 0.4s; }

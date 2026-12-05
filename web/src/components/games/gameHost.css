@@ -1,0 +1,32 @@
+/* Layout shared by the Games page's host screens (imported by each game). */
+.gh { display: flex; flex-direction: column; gap: 16px; }
+.gh-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .gh-layout { grid-template-columns: minmax(0, 1fr); } }
+.gh-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.gh-side { display: flex; flex-direction: column; gap: 12px; }
+.gh-panel { display: flex; flex-direction: column; gap: 10px; padding: 16px; }
+.gh-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.gh-title { margin: 0; font-size: 13.5px; font-weight: var(--fw-heading); display: inline-flex; align-items: center; gap: 6px; }
+.gh-big-title { margin: 0; font-size: 16px; font-weight: var(--fw-heading); }
+.gh-tiny { font-size: 11.5px; margin: 0; color: var(--muted); }
+.gh-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.gh-grow { flex: 1; min-width: 0; }
+.gh-seg { display: flex; padding: 3px; border-radius: 10px; background: var(--surface-soft); gap: 3px; }
+.gh-seg button { flex: 1; padding: 7px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-2); font: inherit; font-size: 12.5px; font-weight: var(--fw-medium); cursor: pointer; transition: background 0.2s, color 0.2s, box-shadow 0.2s; }
+.gh-seg button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+.gh-seg button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.gh-seg button:disabled { opacity: 0.5; cursor: default; }
+.gh-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; }
+.gh-list li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; }
+.gh-list li:nth-child(odd) { background: var(--surface-soft); }
+.gh-num { width: 30px; flex-shrink: 0; font-size: 12px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+.gh-icon-btn { border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); border-radius: 7px; padding: 4px; cursor: pointer; display: grid; place-items: center; }
+.gh-icon-btn:hover:not(:disabled) { background: var(--surface-hover); }
+.gh-icon-btn:disabled { opacity: 0.4; cursor: default; }
+.gh-hero { position: relative; overflow: hidden; border-radius: var(--radius-lg); padding: 20px; color: #fff; background: radial-gradient(120% 90% at 50% 0%, #2b2f77 0%, #151741 55%, #0b0c24 100%); box-shadow: var(--shadow-card); display: flex; flex-direction: column; gap: 14px; }
+.gh-hero .muted-light { color: rgba(255,255,255,0.7); font-size: 12.5px; margin: 0; }
+.gh-hero .btn:not(.btn-primary) { background: rgba(255,255,255,0.1); color: #fff; border-color: rgba(255,255,255,0.25); }
+.gh-input-row { display: flex; gap: 8px; align-items: center; }
+.gh-input-row .input { flex: 1; min-width: 0; }
+.gh-stat { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--muted); }
+.gh-stat strong { color: var(--ink); font-size: 15px; }
