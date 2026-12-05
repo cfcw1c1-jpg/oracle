@@ -1,6 +1,7 @@
 <script setup>
-import { CalendarPlus, Check, Clock, Copy, CopyPlus, Users, Download, ExternalLink, Infinity as InfinityIcon, Link2, Mail, Pencil, QrCode, RefreshCw, Send, Trash2, UserPlus, X } from 'lucide-vue-next';
+import { CalendarPlus, Check, Clock, Copy, CopyPlus, Disc3, Users, Download, ExternalLink, Infinity as InfinityIcon, Link2, Mail, Pencil, QrCode, RefreshCw, Send, Trash2, UserPlus, X } from 'lucide-vue-next';
 import { computed, markRaw, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import AppModal from '@/components/AppModal.vue';
 import DataTable from '@/components/DataTable.vue';
 import LoadingBlock from '@/components/LoadingBlock.vue';
@@ -15,6 +16,7 @@ import { describeProgress } from '@/lib/pushProgress';
 import { isNetworkError, kvGet, kvSet, useOnline } from '@/lib/offline';
 import { enqueue, outbox } from '@/lib/outbox';
 import { qrPng, qrSvg } from '@/lib/qr';
+import { canView } from '@/stores/session';
 
 // Each chapter signs in to OGD in its own browser, so only a couple run at once.
 const CONCURRENT_RUNS = 2;
@@ -783,6 +785,14 @@ async function submitEditor() {
 
 const savedActivity = computed(() => (editor.saved ? activities.value.find((activity) => activity.id === editor.saved.id) ?? editor.saved : null));
 
+// ---------- Roulette ----------
+// Opens the Games page's Roulette on this activity, drawing from its attendees.
+const router = useRouter();
+const canPlayRoulette = computed(() => canView('games'));
+function openRoulette(activity) {
+  router.push({ path: '/games', query: { game: 'roulette', activity: String(activity.id), day: activity.startsAt ? manilaDay(new Date(activity.startsAt)) : today } });
+}
+
 // ---------- Adding attendees to an existing activity ----------
 
 function openAddAttendees(activity) {
@@ -1141,6 +1151,7 @@ onBeforeUnmount(() => {
                 <button class="btn btn-sm" @click="openAddAttendees(row)"><UserPlus :size="13" />Add attendees</button>
                 <button class="btn btn-sm" :disabled="!row.attendees.some((attendee) => attendee.memberId)" title="Copy these attendees into other activities" @click="openCopyAttendees(row)"><Users :size="13" />Copy to…</button>
                 <button class="btn btn-sm" :disabled="!row.attendees.length" @click="exportAttendees([row])"><Download :size="13" />CSV</button>
+                <button v-if="canPlayRoulette" class="btn btn-sm" :disabled="!row.attendees.length" title="Draw names from these attendees on a roulette wheel" @click="openRoulette(row)"><Disc3 :size="13" />Roulette</button>
               </div>
             </div>
             <PushProgress v-if="sendingIds.has(row.id) && progressOf('attendees', row)" :view="progressOf('attendees', row)" note="Adding the attendees to this activity in OGD. Keep this page open." />

@@ -3,6 +3,7 @@ import {
   Download, Maximize2, Minimize2, RotateCcw, Shuffle, Sparkles, Trophy, Undo2, Volume2, VolumeX, X,
 } from 'lucide-vue-next';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import LoadingBlock from '@/components/LoadingBlock.vue';
 import SearchInput from '@/components/SearchInput.vue';
 import { confirmAction, exportCsv } from '@/lib/data';
@@ -61,7 +62,15 @@ function sessionFor(id) {
 
 // ---------- Activities ----------
 
-const range = reactive({ from: addMonths(today, -2), to: today });
+// Opened from an activity on the Activities page (?activity=<id>&day=<date>):
+// that activity is chosen, and the range starts on its day.
+const route = useRoute();
+const linkedId = Number(route.query.activity) || null;
+const linkedDay = /^\d{4}-\d{2}-\d{2}$/.test(String(route.query.day ?? '')) ? String(route.query.day) : null;
+if (linkedId) selectedId.value = linkedId;
+const defaultRange = { from: addMonths(today, -2), to: today };
+const inDefault = linkedDay && linkedDay >= defaultRange.from && linkedDay <= defaultRange.to;
+const range = reactive(linkedDay && !inDefault ? { from: linkedDay, to: linkedDay } : defaultRange);
 const activities = ref([]);
 const loadState = reactive({ status: 'loading', message: '' });
 let loadToken = 0;
