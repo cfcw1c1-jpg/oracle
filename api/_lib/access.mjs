@@ -14,6 +14,8 @@ export const SCOPES = {
   oneOnOne: { pageKey: 'memberReports', credentials: null },
   activities: { pageKey: 'activities', credentials: null },
   clp: { pageKey: 'clp', credentials: null },
+  // Games page (Roulette): reads activities and their attendees, nothing else.
+  games: { pageKey: 'games', credentials: null },
 };
 
 export class HttpError extends Error {

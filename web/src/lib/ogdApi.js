@@ -126,6 +126,11 @@ export function fetchActivities(from, to) {
   return request(`/api/ogd/activities?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
 }
 
+// Activities with only their name, date and attendee names, for the Games page.
+export function fetchGameActivities(from, to) {
+  return request(`/api/ogd/activities?for=games&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+}
+
 export async function fetchActivityMembers(areaId) {
   return (await request('/api/ogd/activities', { method: 'POST', body: JSON.stringify({ action: 'members', areaId }) })).members;
 }

@@ -1,5 +1,5 @@
 import {
-  BarChart3, CalendarDays, ClipboardList, CheckCheck, FileText, FolderOpen, Home, Hourglass, Inbox, KeyRound,
+  BarChart3, CalendarDays, ClipboardList, CheckCheck, FileText, FolderOpen, Gamepad2, Home, Hourglass, Inbox, KeyRound,
   LayoutDashboard, LineChart, ListChecks, PartyPopper, Settings, TrendingUp, UserCog, UserRound, Users, Wrench,
 } from 'lucide-vue-next';
 
@@ -21,6 +21,7 @@ export const NAV_ITEMS = [
   { key: 'materials', label: 'Materials', icon: FolderOpen, group: 'Others' },
   { key: 'monthlyPastoralReports', label: 'Monthly Pastoral Reports', icon: FileText, group: 'Others' },
   { key: 'memberReports', label: 'Reports', icon: ClipboardList, group: 'Others' },
+  { key: 'games', label: 'Games', icon: Gamepad2, group: 'Others' },
   { key: 'reports', label: 'OGD Celebrants', icon: PartyPopper, group: 'Others' },
   { key: 'portalUsers', label: 'Portal Users', icon: UserCog, group: 'Others' },
   { key: 'logs', label: 'Logs', icon: Inbox, group: 'Others' },

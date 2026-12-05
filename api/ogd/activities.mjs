@@ -50,6 +50,9 @@ export const GET = route(async (request) => {
     return { progress: liveProgress(data) };
   }
   const range = parseRange(params.get('from'), params.get('to'));
+  // ?for=games: the Games page's roulette, which needs only each activity's
+  // name, date and attendee names, so it is open to the 'games' page alone.
+  if (params.get('for') === 'games') return gamesActivities(request, range);
   const { db, chapters } = await authorize(request, 'activities');
   const areaIds = chapters.map((chapter) => chapter.areaId);
   if (!areaIds.length) return { range, chapters: [], activities: [], types: [], form: null };
@@ -91,6 +94,31 @@ export const GET = route(async (request) => {
     form: newestForm ? { areaId: newestForm.area_id, capturedAt: newestForm.captured_at, isPartial: newestForm.is_partial, ...newestForm.schema } : null,
   };
 });
+
+async function gamesActivities(request, range) {
+  const { db, chapters } = await authorize(request, 'games');
+  const areaIds = chapters.map((chapter) => chapter.areaId);
+  if (!areaIds.length) return { range, activities: [] };
+  const { startIso, endIso } = rangeBounds(range);
+  const rows = await fetchAllRows(() => db.from('activities').select('id, name, activity_type, area_name, starts_at, attendees')
+    .in('area_id', areaIds).gte('starts_at', startIso).lte('starts_at', endIso).order('starts_at', { ascending: false }).order('id'));
+  return {
+    range,
+    activities: rows.map((row) => {
+      // One entry per person: by Member ID when known, otherwise by name.
+      const seen = new Set();
+      const attendees = (row.attendees ?? []).flatMap((attendee) => {
+        const name = String(attendee?.name ?? '').trim();
+        const memberId = attendee?.memberId ? String(attendee.memberId).trim().toUpperCase() : null;
+        const key = memberId || name.toUpperCase();
+        if (!key || !name || seen.has(key)) return [];
+        seen.add(key);
+        return [{ memberId, name }];
+      });
+      return { id: row.id, name: row.name, activityType: row.activity_type, areaName: row.area_name, startsAt: row.starts_at, attendees };
+    }),
+  };
+}
 
 async function loadOwned(db, chapters, id) {
   const { data: row, error } = await db.from('activities').select(ACTIVITY_COLUMNS).eq('id', Number(id)).maybeSingle();
