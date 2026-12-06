@@ -8,7 +8,7 @@ import SearchInput from '@/components/SearchInput.vue';
 import { buildAreaOptions, loadAssignedAreaNames, matchesArea } from '@/lib/areas';
 import { renderBirthdayImages } from '@/lib/birthdayImage';
 import { downloadBlob, exportCsv, fetchAllRows } from '@/lib/data';
-import { memberRoleLabel, STATUS_OPTIONS } from '@/lib/members';
+import { memberRoleLabel } from '@/lib/members';
 
 // Birthday celebrants worked out from Oracle's own members ("Birthday"), so no
 // OGD sign-in is needed. Row-level security already limits members to the
@@ -21,7 +21,7 @@ const members = ref([]);
 const assignedAreaNames = ref([]);
 const loadState = reactive({ status: 'loading', message: '' });
 const search = ref('');
-const filters = ref({ area: 'All', status: 'Active' });
+const filters = ref({ area: 'All' });
 let isActive = true;
 
 function manilaYear() {
@@ -45,6 +45,8 @@ function toggleMonth(value) {
 }
 
 const statusOf = (member) => member.Status || 'Active';
+// Only Active members are greeted: Inactive, Deceased and other statuses are left out.
+const isActiveMember = (member) => statusOf(member) === 'Active';
 
 function parseBirthday(value) {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value || '');
@@ -55,10 +57,9 @@ const areaOptions = computed(() => buildAreaOptions(assignedAreaNames.value, mem
 const missingBirthdayCount = computed(() => members.value.filter((member) => !member.birthday).length);
 
 const celebrants = computed(() => {
-  const { area, status } = filters.value;
+  const { area } = filters.value;
   return members.value.filter((member) => selectedMonths.value.includes(member.birthday?.month)
-    && matchesArea(area, member.AreaName)
-    && (status === 'All' || statusOf(member) === status));
+    && matchesArea(area, member.AreaName));
 });
 
 const visibleCelebrants = computed(() => {
@@ -81,7 +82,6 @@ const columns = [
   { key: 'AreaName', label: 'Area' },
   { key: 'NameOfHouseholdHead', label: 'Household Head' },
   { key: 'contact', label: 'Contact', value: (member) => member.MobileNo || member.Phone || member.Email || '' },
-  { key: 'status', label: 'Status', value: statusOf },
 ];
 
 const EXPORT_COLUMNS = [
@@ -97,7 +97,6 @@ const EXPORT_COLUMNS = [
   { key: 'MobileNo', label: 'Mobile' },
   { key: 'Phone', label: 'Phone' },
   { key: 'Email', label: 'Email' },
-  { key: 'status', label: 'Status', value: statusOf },
 ];
 
 function handleExport() {
@@ -156,7 +155,7 @@ async function load() {
       loadAssignedAreaNames(),
     ]);
     if (!isActive) return;
-    members.value = rows.map((member) => ({ ...member, birthday: parseBirthday(member.Birthday) }));
+    members.value = rows.filter(isActiveMember).map((member) => ({ ...member, birthday: parseBirthday(member.Birthday) }));
     assignedAreaNames.value = areaNames;
     Object.assign(loadState, { status: 'success', message: '' });
   } catch (error) {
@@ -175,7 +174,7 @@ onBeforeUnmount(() => {
     <div class="card-pad section-head">
       <div>
         <h2 class="section-title">Member Birthdays in {{ monthNames }} ({{ celebrants.length }})</h2>
-        <p class="muted small sub">From the Birthday saved on each member in Oracle. No OGD sign-in needed.</p>
+        <p class="muted small sub">From the Birthday saved on each member in Oracle. Active members only. No OGD sign-in needed.</p>
       </div>
       <div class="row actions">
         <button class="btn btn-sm" :disabled="!visibleCelebrants.length" @click="openImages"><Image :size="14" />Greeting Image</button>
@@ -201,17 +200,10 @@ onBeforeUnmount(() => {
             <option v-for="option in areaOptions" :key="option" :value="option">{{ option }}</option>
           </select>
         </label>
-        <label class="field">
-          <span class="field-label">Status</span>
-          <select v-model="filters.status" class="select" aria-label="Status">
-            <option value="All">All</option>
-            <option v-for="option in STATUS_OPTIONS" :key="option" :value="option">{{ option }}</option>
-          </select>
-        </label>
         <div class="search"><SearchInput v-model="search" placeholder="Search name, ID, area or household..." /></div>
       </div>
       <p v-if="missingBirthdayCount" class="card-pad muted small missing">
-        {{ missingBirthdayCount }} of {{ members.length }} members have no Birthday saved yet, so they can't appear here. Add it from Members (Edit) or sync Members from OGD.
+        {{ missingBirthdayCount }} of {{ members.length }} active members have no Birthday saved yet, so they can't appear here. Add it from Members (Edit) or sync Members from OGD.
       </p>
       <DataTable :columns="columns" :rows="visibleCelebrants" row-key="MemberIDNo" :initial-sort="{ key: 'day', ascending: true }" :empty-text="celebrants.length ? 'No celebrants match your search.' : `No members have a birthday in ${monthNames}.`">
         <template #cell-day="{ row }"><span class="nowrap strong">{{ birthdayLabel(row) }}</span></template>
