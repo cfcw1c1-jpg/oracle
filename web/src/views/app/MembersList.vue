@@ -14,7 +14,7 @@ import { exportCsv, fetchAllRows, showAlert } from '@/lib/data';
 import { isNetworkError, isOnline } from '@/lib/offline';
 import { applyWaitingMemberChanges, membersSavedOffline, queueMemberUpdate, saveMembersOffline } from '@/lib/offlineMembers';
 import { parseTrainingName, TRAINING_COLUMNS } from '@/lib/formation';
-import { buildSuggestions, formatBirthday, formFromMember, MEMBER_COLUMNS, memberInitials, memberRoleLabel, payloadFromForm, ROLE_OPTION_CODES, STATUS_OPTIONS, STATUS_TONE } from '@/lib/members';
+import { buildHouseholdOptions, buildSuggestions, formatBirthday, formFromMember, householdKey, matchesHousehold, MEMBER_COLUMNS, memberInitials, memberRoleLabel, payloadFromForm, ROLE_OPTION_CODES, STATUS_OPTIONS, STATUS_TONE } from '@/lib/members';
 import { supabase } from '@/lib/supabase';
 
 const props = defineProps({ roleName: { type: String, default: null } });
@@ -48,41 +48,12 @@ const suggestions = computed(() => buildSuggestions(members.value));
 const roleOptions = computed(() => ['All', ...[...new Set(members.value.map((member) => (member.PastoralService || 'MEMBER').trim()))].sort()]);
 const areaOptions = computed(() => buildAreaOptions(assignedAreaNames.value, members.value.map((member) => member.AreaName)));
 
-// Household Head filter: every name entered as a household head, compared
-// ignoring case and spacing. The head's own record counts as part of the
-// household too, when its name ("First Last" or "Last, First") matches.
-const plainName = (value) => String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
-const householdKeysOf = (member) => {
-  const keys = new Set();
-  const head = plainName(member.NameOfHouseholdHead);
-  if (head) keys.add(head);
-  const first = plainName(member.Firstname);
-  const last = plainName(member.Lastname);
-  if (first && last) {
-    keys.add(`${first} ${last}`);
-    keys.add(`${last}, ${first}`);
-    keys.add(`${last} ${first}`);
-  }
-  return keys;
-};
-const householdOptions = computed(() => {
-  const names = new Map();
-  for (const member of members.value) {
-    const name = (member.NameOfHouseholdHead || '').trim().replace(/\s+/g, ' ');
-    if (name && !names.has(plainName(name))) names.set(plainName(name), name);
-  }
-  const counts = new Map([...names.keys()].map((key) => [key, 0]));
-  for (const member of members.value) {
-    for (const key of householdKeysOf(member)) if (counts.has(key)) counts.set(key, counts.get(key) + 1);
-  }
-  return [...names].map(([key, label]) => ({ key, label, count: counts.get(key) })).sort((a, b) => a.label.localeCompare(b.label));
-});
-const matchesHousehold = (household, member) => household === 'All' || householdKeysOf(member).has(household);
+const householdOptions = computed(() => buildHouseholdOptions(members.value));
 
 // Clicking a Household Head in the table shows that household; clicking it
 // again (while it is the filter) shows everyone.
 function filterByHousehold(name) {
-  const key = plainName(name);
+  const key = householdKey(name);
   if (!key) return;
   filters.value = { ...filters.value, household: filters.value.household === key ? 'All' : key };
 }
@@ -427,7 +398,7 @@ onBeforeUnmount(() => {
           </div>
         </template>
         <template #cell-NameOfHouseholdHead="{ value }">
-          <button v-if="value && value.trim()" class="link-btn" :class="{ on: filters.household === plainName(value) }" :title="filters.household === plainName(value) ? 'Show all households' : `Show everyone under ${value.trim()}`" @click="filterByHousehold(value)">{{ value }}</button>
+          <button v-if="value && value.trim()" class="link-btn" :class="{ on: filters.household === householdKey(value) }" :title="filters.household === householdKey(value) ? 'Show all households' : `Show everyone under ${value.trim()}`" @click="filterByHousehold(value)">{{ value }}</button>
           <span v-else>N/A</span>
         </template>
         <template #cell-contact="{ row }">
@@ -508,8 +479,6 @@ onBeforeUnmount(() => {
 @media (max-width: 560px) { .status-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
 .filter { width: auto; max-width: 180px; }
 .household-filter { max-width: 240px; }
-.link-btn { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
-.link-btn:hover, .link-btn.on { color: var(--primary); text-decoration-style: solid; }
 .who { min-width: 180px; }
 .tick { width: 16px; height: 16px; accent-color: var(--primary); }
 .pill-select { border: 0; appearance: auto; cursor: pointer; max-width: 170px; }
