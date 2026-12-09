@@ -34,7 +34,7 @@ const showingSavedList = ref(false);
 const search = ref('');
 useRouteSearch(search);
 const assignedAreaNames = ref([]);
-const filters = ref({ role: 'All', area: 'All', status: 'All' });
+const filters = ref({ role: 'All', area: 'All', household: 'All', status: 'All' });
 const selectedIds = ref(new Set());
 const busyId = ref(null);
 const editForm = ref(null);
@@ -48,16 +48,56 @@ const suggestions = computed(() => buildSuggestions(members.value));
 const roleOptions = computed(() => ['All', ...[...new Set(members.value.map((member) => (member.PastoralService || 'MEMBER').trim()))].sort()]);
 const areaOptions = computed(() => buildAreaOptions(assignedAreaNames.value, members.value.map((member) => member.AreaName)));
 
+// Household Head filter: every name entered as a household head, compared
+// ignoring case and spacing. The head's own record counts as part of the
+// household too, when its name ("First Last" or "Last, First") matches.
+const plainName = (value) => String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+const householdKeysOf = (member) => {
+  const keys = new Set();
+  const head = plainName(member.NameOfHouseholdHead);
+  if (head) keys.add(head);
+  const first = plainName(member.Firstname);
+  const last = plainName(member.Lastname);
+  if (first && last) {
+    keys.add(`${first} ${last}`);
+    keys.add(`${last}, ${first}`);
+    keys.add(`${last} ${first}`);
+  }
+  return keys;
+};
+const householdOptions = computed(() => {
+  const names = new Map();
+  for (const member of members.value) {
+    const name = (member.NameOfHouseholdHead || '').trim().replace(/\s+/g, ' ');
+    if (name && !names.has(plainName(name))) names.set(plainName(name), name);
+  }
+  const counts = new Map([...names.keys()].map((key) => [key, 0]));
+  for (const member of members.value) {
+    for (const key of householdKeysOf(member)) if (counts.has(key)) counts.set(key, counts.get(key) + 1);
+  }
+  return [...names].map(([key, label]) => ({ key, label, count: counts.get(key) })).sort((a, b) => a.label.localeCompare(b.label));
+});
+const matchesHousehold = (household, member) => household === 'All' || householdKeysOf(member).has(household);
+
+// Clicking a Household Head in the table shows that household; clicking it
+// again (while it is the filter) shows everyone.
+function filterByHousehold(name) {
+  const key = plainName(name);
+  if (!key) return;
+  filters.value = { ...filters.value, household: filters.value.household === key ? 'All' : key };
+}
+
 // Members matching the search and every filter except Status, so the status
 // cards show the breakdown of what the other filters leave.
 const membersBeforeStatus = computed(() => {
   const query = search.value.trim().toLowerCase();
-  const { role, area } = filters.value;
+  const { role, area, household } = filters.value;
   return members.value.filter((member) => {
     const haystack = [member.Firstname, member.Lastname, member.MemberIDNo, member.Email, member.MobileNo, member.Phone, member.SpouseName].filter(Boolean).join(' ').toLowerCase();
     return (!query || haystack.includes(query))
       && (role === 'All' || (member.PastoralService || 'MEMBER').trim() === role)
-      && matchesArea(area, member.AreaName);
+      && matchesArea(area, member.AreaName)
+      && matchesHousehold(household, member);
   });
 });
 
@@ -372,6 +412,7 @@ onBeforeUnmount(() => {
       <SearchInput v-model="search" placeholder="Search name or ID..." class="grow" />
       <select v-model="filters.role" class="select filter" aria-label="Role"><option v-for="role in roleOptions" :key="role" :value="role">{{ role === 'All' ? 'Role: All' : memberRoleLabel(role) }}</option></select>
       <select v-model="filters.area" class="select filter" aria-label="Area"><option v-for="area in areaOptions" :key="area" :value="area">{{ area === 'All' ? 'Area: All' : area }}</option></select>
+      <select v-model="filters.household" class="select filter household-filter" aria-label="Household Head"><option value="All">Household Head: All</option><option v-for="option in householdOptions" :key="option.key" :value="option.key">{{ option.label }} ({{ option.count }})</option></select>
       <select v-model="filters.status" class="select filter" aria-label="Status"><option value="All">Status: All</option><option v-for="status in STATUS_OPTIONS" :key="status">{{ status }}</option></select>
       <label class="check"><input type="checkbox" :checked="allSelected" @change="toggleAll" />Select all</label>
     </div>
@@ -385,7 +426,10 @@ onBeforeUnmount(() => {
             <div class="grow"><p class="strong clamp">{{ row.Lastname }}, {{ row.Firstname }}</p><p class="muted small">ID: {{ row.MemberIDNo }}<span v-if="row.waitingSync" class="pill warning waiting">Waiting to sync</span></p></div>
           </div>
         </template>
-        <template #cell-NameOfHouseholdHead="{ value }">{{ value || 'N/A' }}</template>
+        <template #cell-NameOfHouseholdHead="{ value }">
+          <button v-if="value && value.trim()" class="link-btn" :class="{ on: filters.household === plainName(value) }" :title="filters.household === plainName(value) ? 'Show all households' : `Show everyone under ${value.trim()}`" @click="filterByHousehold(value)">{{ value }}</button>
+          <span v-else>N/A</span>
+        </template>
         <template #cell-contact="{ row }">
           <p v-if="row.MobileNo || row.Phone">{{ row.MobileNo || row.Phone }}</p>
           <p v-if="row.Email" class="muted small">{{ row.Email }}</p>
@@ -463,6 +507,9 @@ onBeforeUnmount(() => {
 @media (max-width: 1100px) { .status-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .status-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
 .filter { width: auto; max-width: 180px; }
+.household-filter { max-width: 240px; }
+.link-btn { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.link-btn:hover, .link-btn.on { color: var(--primary); text-decoration-style: solid; }
 .who { min-width: 180px; }
 .tick { width: 16px; height: 16px; accent-color: var(--primary); }
 .pill-select { border: 0; appearance: auto; cursor: pointer; max-width: 170px; }
