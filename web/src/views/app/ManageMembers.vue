@@ -1,10 +1,11 @@
 <script setup>
-import { Download, Pencil, Plus, Trash2 } from 'lucide-vue-next';
+import { Download, Pencil, Plus, QrCode, Trash2 } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import AppModal from '@/components/AppModal.vue';
 import DataTable from '@/components/DataTable.vue';
 import LoadingBlock from '@/components/LoadingBlock.vue';
 import MemberForm from '@/components/MemberForm.vue';
+import MemberQrModal from '@/components/MemberQrModal.vue';
 import PageHead from '@/components/PageHead.vue';
 import SearchInput from '@/components/SearchInput.vue';
 import { useRouteSearch } from '@/composables/useRouteSearch';
@@ -15,6 +16,8 @@ import { buildHouseholdOptions, buildSuggestions, formatBirthday, formFromMember
 import { supabase } from '@/lib/supabase';
 
 const members = ref([]);
+// The member whose QR code is open.
+const qrMember = ref(null);
 const isLoading = ref(true);
 const search = ref('');
 useRouteSearch(search);
@@ -241,12 +244,15 @@ onBeforeUnmount(() => {
         <template #cell-actions="{ row }">
           <span v-if="deletingId === row.MemberIDNo" class="spinner sm" />
           <div v-else class="row">
+            <button class="icon-btn" :aria-label="`QR code of ${row.Firstname} ${row.Lastname}`" title="QR code" @click="qrMember = row"><QrCode :size="16" /></button>
             <button class="icon-btn" :aria-label="`Edit ${row.Firstname} ${row.Lastname}`" @click="openEdit(row)"><Pencil :size="16" /></button>
             <button class="icon-btn" :aria-label="`Delete ${row.Firstname} ${row.Lastname}`" @click="remove(row)"><Trash2 :size="16" /></button>
           </div>
         </template>
       </DataTable>
     </section>
+
+    <MemberQrModal v-if="qrMember" :member="qrMember" @close="qrMember = null" />
 
     <AppModal v-if="form" :title="mode === 'create' ? 'Add New Member' : 'Edit Member'" :width="680" :locked="isSaving" @close="form = null">
       <MemberForm :form="form" :id-locked="mode === 'edit'" :areas="suggestions.areas" :households="suggestions.households" />

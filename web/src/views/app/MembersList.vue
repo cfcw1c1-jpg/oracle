@@ -1,16 +1,18 @@
 <script setup>
-import { CircleX, Download, Flower2, HandHeart, Pencil, Plus, Shield, UserCheck, UserMinus, Users, X } from 'lucide-vue-next';
+import { CircleX, Download, Flower2, HandHeart, Pencil, Plus, QrCode, Shield, UserCheck, UserMinus, Users, X } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import AppModal from '@/components/AppModal.vue';
 import DataTable from '@/components/DataTable.vue';
 import LoadingBlock from '@/components/LoadingBlock.vue';
 import MemberForm from '@/components/MemberForm.vue';
+import MemberQrModal from '@/components/MemberQrModal.vue';
 import PageHead from '@/components/PageHead.vue';
 import SearchInput from '@/components/SearchInput.vue';
 import { useRouteSearch } from '@/composables/useRouteSearch';
 import StatCard from '@/components/StatCard.vue';
 import { buildAreaOptions, loadAssignedAreaNames, matchesArea } from '@/lib/areas';
 import { exportCsv, fetchAllRows, showAlert } from '@/lib/data';
+import { downloadMemberQrZip } from '@/lib/memberQr';
 import { isNetworkError, isOnline } from '@/lib/offline';
 import { applyWaitingMemberChanges, membersSavedOffline, queueMemberUpdate, saveMembersOffline } from '@/lib/offlineMembers';
 import { parseTrainingName, TRAINING_COLUMNS } from '@/lib/formation';
@@ -113,7 +115,7 @@ const columns = [
   { key: 'status', label: 'Status', value: statusOf },
   { key: 'role', label: 'Role', value: (member) => memberRoleLabel(member.PastoralService) },
   { key: 'AreaName', label: 'Area' },
-  { key: 'edit', label: 'Edit', action: true },
+  { key: 'edit', label: 'Actions', action: true },
 ];
 
 // Exports the members on screen (search, filters and status card applied),
@@ -129,6 +131,25 @@ const exportRows = computed(() => (selectedIds.value.size ? filteredMembers.valu
 function handleExport() {
   if (!exportRows.value.length) return;
   exportCsv(`directory-${new Date().toISOString().slice(0, 10)}`, EXPORT_COLUMNS, exportRows.value);
+}
+
+// The member whose QR code is open, and the bulk QR download's progress.
+const qrMember = ref(null);
+const qrProgress = ref('');
+
+// A zip of QR codes for the same members Export would include.
+async function handleQrDownload() {
+  if (!exportRows.value.length || qrProgress.value) return;
+  qrProgress.value = '0%';
+  try {
+    await downloadMemberQrZip(exportRows.value, `member-qr-codes-${new Date().toISOString().slice(0, 10)}.zip`, (done, total) => {
+      qrProgress.value = `${Math.round((done / total) * 100)}%`;
+    });
+  } catch (error) {
+    showAlert('Error Making QR Codes', error.message);
+  } finally {
+    qrProgress.value = '';
+  }
 }
 
 function patchMember(memberId, changes) {
@@ -360,6 +381,7 @@ onBeforeUnmount(() => {
         <button class="x" aria-label="Clear selection" @click="selectedIds = new Set()"><CircleX :size="14" /></button>
       </span>
       <button class="btn" :disabled="!exportRows.length" @click="handleExport"><Download :size="14" />Export{{ selectedIds.size ? ` (${exportRows.length})` : '' }}</button>
+      <button class="btn" :disabled="!exportRows.length || !!qrProgress" :title="selectedIds.size ? 'QR codes of the selected members, as a zip of PNGs' : 'QR codes of every member listed, as a zip of PNGs'" @click="handleQrDownload"><QrCode :size="14" />{{ qrProgress ? `Making QR Codes… ${qrProgress}` : `QR Codes${selectedIds.size ? ` (${exportRows.length})` : ''}` }}</button>
       <button class="btn btn-primary" @click="openAssign"><Plus :size="14" />Assign to Talks</button>
     </PageHead>
 
@@ -422,9 +444,16 @@ onBeforeUnmount(() => {
           </select>
         </template>
         <template #cell-AreaName="{ value }"><span class="pill accent">{{ value || 'No Area' }}</span></template>
-        <template #cell-edit="{ row }"><button class="icon-btn" :aria-label="`Edit ${row.Firstname} ${row.Lastname}`" @click="openEdit(row)"><Pencil :size="16" /></button></template>
+        <template #cell-edit="{ row }">
+          <div class="row">
+            <button class="icon-btn" :aria-label="`QR code of ${row.Firstname} ${row.Lastname}`" title="QR code" @click="qrMember = row"><QrCode :size="16" /></button>
+            <button class="icon-btn" :aria-label="`Edit ${row.Firstname} ${row.Lastname}`" @click="openEdit(row)"><Pencil :size="16" /></button>
+          </div>
+        </template>
       </DataTable>
     </section>
+
+    <MemberQrModal v-if="qrMember" :member="qrMember" @close="qrMember = null" />
 
     <AppModal v-if="editForm" title="Edit Member" :width="680" :locked="isSavingEdit" @close="editForm = null">
       <MemberForm :form="editForm" id-locked :areas="suggestions.areas" :households="suggestions.households" />
