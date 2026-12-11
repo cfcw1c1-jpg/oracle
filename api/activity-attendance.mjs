@@ -106,6 +106,14 @@ async function addAttendees(db, row, newcomers) {
 
 const cleanId = (value) => String(value ?? '').trim().toUpperCase().slice(0, 40);
 
+async function findMemberRole(db, id) {
+  const memberId = cleanId(id);
+  if (!memberId) return null;
+  const { data, error } = await db.from('members').select('MemberIDNo, Lastname, Firstname, AreaName, PastoralService').eq('MemberIDNo', memberId).maybeSingle();
+  if (error) throw error;
+  return data ? { memberId: data.MemberIDNo, name: memberName(data), role: data.PastoralService || null, area: data.AreaName || null } : null;
+}
+
 export const GET = route(async (request) => {
   const params = new URL(request.url).searchParams;
   if (params.get('ogd') === '1') return { event: await ogdEventInfo(ogdEventParams(params.get('m'), params.get('e'))) };
@@ -168,8 +176,14 @@ export const POST = route(async (request) => {
     const event = ogdEventParams(body.m, body.e);
     if (body.password !== undefined) return ogdSignIn(event, body.memberId, body.password);
     const result = await ogdScan(event, body.code);
-    const info = await ogdEventInfo(event).catch(() => null);
-    return { ...result, attendeeCount: info?.attendeeCount ?? null };
+    // Once OGD recognises the ID, Oracle's members list gives the member's
+    // name and position (Pastoral Service) to show on the scanner.
+    const recognised = result.status === 'added' || result.status === 'already';
+    const [info, member] = await Promise.all([
+      ogdEventInfo(event).catch(() => null),
+      recognised ? findMemberRole(createAdminClient(), result.idno).catch(() => null) : null,
+    ]);
+    return { ...result, member, attendeeCount: info?.attendeeCount ?? null };
   }
   const db = createAdminClient();
   if (body.key !== undefined) return recordScans(db, body);

@@ -7,6 +7,7 @@ import PasswordField from '@/components/PasswordField.vue';
 import PublicShell from '@/components/PublicShell.vue';
 import { useQrCamera } from '@/composables/useQrCamera';
 import { memberIdFromQr } from '@/lib/memberQr';
+import { memberRoleLabel } from '@/lib/members';
 
 // Attendance for an OGD event, opened with the same m and e as the OGD link:
 //   https://www.cfcglobaldata.com/attendance/?m=CFC&e=668DED27X1D28X43
@@ -138,7 +139,10 @@ async function signIn() {
 
 const scannerOpen = ref(false);
 const video = ref(null);
+// Codes sent from this device, only to spot a repeat scan (not shown).
 const scans = ref([]);
+// The latest scan, shown under the camera: who it is and their position.
+const lastScan = ref(null);
 const flash = ref(null);
 const typedId = ref('');
 let flashTimer = null;
@@ -209,18 +213,24 @@ function feedback(status, text) {
 async function record(code) {
   const earlier = scans.value.find((scan) => scan.code === code && scan.status !== 'error');
   if (earlier) {
-    feedback(earlier.status === 'sending' ? 'sending' : 'already', `Already scanned: ${code}`);
+    if (earlier.status !== 'sending') lastScan.value = { ...earlier, status: 'already', message: 'Already scanned on this device.' };
+    feedback(earlier.status === 'sending' ? 'sending' : 'already', `Already scanned: ${earlier.member?.name ?? code}`);
     return;
   }
   const scan = { id: crypto.randomUUID(), code, status: 'sending', message: '', at: new Date().toISOString() };
   scans.value = [scan, ...scans.value.filter((entry) => entry.code !== code)];
   feedback('sending', `Sending ${code} to OGD…`);
-  const update = (patch) => { scans.value = scans.value.map((entry) => (entry.id === scan.id ? { ...entry, ...patch } : entry)); };
+  lastScan.value = scan;
+  const update = (patch) => {
+    scans.value = scans.value.map((entry) => (entry.id === scan.id ? { ...entry, ...patch } : entry));
+    if (lastScan.value?.id === scan.id) lastScan.value = { ...lastScan.value, ...patch };
+  };
   try {
     const result = await call({ code });
-    update({ status: result.status, message: result.message });
+    update({ status: result.status, message: result.message, member: result.member ?? null });
     if (Number.isFinite(result.attendeeCount) && event.value) event.value = { ...event.value, attendeeCount: result.attendeeCount };
-    feedback(result.status, `${code}: ${result.message}`);
+    const who = result.member ? `${result.member.name} · ${memberRoleLabel(result.member.role)}` : code;
+    feedback(result.status, result.status === 'error' ? `${code}: ${result.message}` : `${STATUS[result.status].label}: ${who}`);
   } catch (error) {
     update({ status: 'error', message: error.message });
     feedback('error', `${code}: ${error.message}`);
@@ -235,10 +245,6 @@ function submitTyped() {
 }
 
 const recorded = computed(() => scans.value.filter((scan) => scan.status === 'added').length);
-
-function formatTime(iso) {
-  return new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(new Date(iso));
-}
 
 onMounted(load);
 </script>
@@ -317,18 +323,23 @@ onMounted(load);
           </form>
           <p class="muted tiny">Each code is sent straight to the OGD activity, the same as OGD's own QR scanner.<template v-if="recorded"> {{ recorded }} recorded from this device.</template></p>
 
-          <div v-if="scans.length" class="stack list">
-            <div v-for="scan in scans" :key="scan.id" class="scan">
-              <CheckCircle2 v-if="scan.status === 'added' || scan.status === 'already'" :size="18" class="text-success" />
-              <Clock v-else-if="scan.status === 'sending' || scan.status === 'unknown'" :size="18" class="muted" />
-              <XCircle v-else :size="18" class="text-danger" />
-              <div class="grow scan-text">
-                <span class="strong">{{ scan.code }}</span>
-                <span class="muted tiny">{{ formatTime(scan.at) }}<template v-if="scan.message"> · {{ scan.message }}</template></span>
-              </div>
-              <span class="pill" :class="STATUS[scan.status].tone">{{ STATUS[scan.status].label }}</span>
-              <button v-if="scan.status === 'error'" class="link-btn" @click="scans = scans.filter((entry) => entry.id !== scan.id); record(scan.code)">Retry</button>
-            </div>
+          <div v-if="lastScan" class="who" :class="STATUS[lastScan.status].tone" aria-live="polite">
+            <template v-if="lastScan.member">
+              <span class="who-role">{{ memberRoleLabel(lastScan.member.role) }}</span>
+              <span class="who-name">{{ lastScan.member.name }}</span>
+              <span class="muted tiny">{{ lastScan.member.memberId }}<template v-if="lastScan.member.area"> · {{ lastScan.member.area }}</template></span>
+            </template>
+            <template v-else>
+              <span class="who-name">{{ lastScan.code }}</span>
+              <span v-if="lastScan.status === 'added' || lastScan.status === 'already'" class="muted tiny">Recognised by OGD; not in Oracle's members list, so no position to show.</span>
+            </template>
+            <span class="row small who-status">
+              <CheckCircle2 v-if="lastScan.status === 'added' || lastScan.status === 'already'" :size="16" class="text-success" />
+              <Clock v-else-if="lastScan.status === 'sending' || lastScan.status === 'unknown'" :size="16" class="muted" />
+              <XCircle v-else :size="16" class="text-danger" />
+              {{ STATUS[lastScan.status].label }}<template v-if="lastScan.message && lastScan.status !== 'added'"> · {{ lastScan.message }}</template>
+            </span>
+            <button v-if="lastScan.status === 'error'" class="link-btn" @click="scans = scans.filter((entry) => entry.id !== lastScan.id); record(lastScan.code)">Retry</button>
           </div>
         </div>
 
@@ -372,7 +383,11 @@ onMounted(load);
 .flash.info { background: #1d4ed8; }
 .flash.danger { background: #b91c1c; }
 
-.list { gap: 0; }
-.scan { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
-.scan-text { display: flex; flex-direction: column; gap: 2px; }
+.who { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px; text-align: center; border: 1px solid var(--line); border-left-width: 4px; border-radius: 12px; }
+.who.success { border-left-color: #15803d; }
+.who.info { border-left-color: #1d4ed8; }
+.who.danger { border-left-color: #b91c1c; }
+.who-role { font-size: 12px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; color: var(--accent, #2563eb); }
+.who-name { font-size: 20px; font-weight: 700; }
+.who-status { justify-content: center; margin-top: 4px; }
 </style>
