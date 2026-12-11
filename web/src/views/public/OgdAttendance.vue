@@ -126,7 +126,7 @@ async function signIn() {
     if (result.event?.name) event.value = { ...event.value, ...result.event, notice: null };
     const count = result.event?.attendeeCount;
     const status = result.status === 'unknown' && Number.isFinite(count) && Number.isFinite(before) && count > before ? 'added' : result.status;
-    signInResult.value = { status, message: status === 'added' && result.status === 'unknown' ? 'Signed in. Your attendance was recorded.' : result.message };
+    signInResult.value = { status, ogd: Boolean(result.ogd?.message), message: result.ogd?.message || (status === 'added' ? 'Signed in. Your attendance was recorded.' : result.message) };
     if (status === 'added' || status === 'already') password.value = '';
   } catch (error) {
     signInResult.value = { status: 'error', message: error.message };
@@ -227,10 +227,10 @@ async function record(code) {
   };
   try {
     const result = await call({ code });
-    update({ status: result.status, message: result.message, member: result.member ?? null });
+    update({ status: result.status, message: result.message, member: result.member ?? null, ogdMessage: result.ogd?.message ?? '', ogdTone: result.ogd?.tone === 'danger' ? 'danger' : result.ogd?.tone === 'success' ? 'success' : 'info' });
     if (Number.isFinite(result.attendeeCount) && event.value) event.value = { ...event.value, attendeeCount: result.attendeeCount };
     const who = result.member ? `${result.member.name} · ${memberRoleLabel(result.member.role)}` : code;
-    feedback(result.status, result.status === 'error' ? `${code}: ${result.message}` : `${STATUS[result.status].label}: ${who}`);
+    feedback(result.status, result.ogd?.message ? `OGD: ${result.ogd.message}` : `${STATUS[result.status].label}: ${who}`);
   } catch (error) {
     update({ status: 'error', message: error.message });
     feedback('error', `${code}: ${error.message}`);
@@ -288,7 +288,7 @@ onMounted(load);
               <button class="btn btn-primary grow" :disabled="isSigningIn || !memberId.trim() || !password">{{ isSigningIn ? 'Signing in…' : 'Sign in for attendance' }}</button>
               <button type="button" class="btn btn-qr" title="Sign in using a CFC QR code" aria-label="Scan member QR codes" @click="openScanner"><QrCode :size="22" /></button>
             </div>
-            <p v-if="signInResult" class="notice small" :class="signInResult.status === 'error' ? 'error' : 'success'">{{ signInResult.message }}</p>
+            <p v-if="signInResult" class="notice small" :class="signInResult.status === 'error' ? 'error' : 'success'"><span v-if="signInResult.ogd" class="ogd-tag">OGD</span>{{ signInResult.message }}</p>
           </form>
           <button v-else type="button" class="btn btn-qr btn-block" @click="openScanner"><QrCode :size="20" />Scan Member QR Codes</button>
           <div class="links small">
@@ -337,8 +337,10 @@ onMounted(load);
               <CheckCircle2 v-if="lastScan.status === 'added' || lastScan.status === 'already'" :size="16" class="text-success" />
               <Clock v-else-if="lastScan.status === 'sending' || lastScan.status === 'unknown'" :size="16" class="muted" />
               <XCircle v-else :size="16" class="text-danger" />
-              {{ STATUS[lastScan.status].label }}<template v-if="lastScan.message && lastScan.status !== 'added'"> · {{ lastScan.message }}</template>
+              {{ STATUS[lastScan.status].label }}
             </span>
+            <p v-if="lastScan.ogdMessage" class="ogd-says" :class="lastScan.ogdTone"><span class="ogd-tag">OGD</span>{{ lastScan.ogdMessage }}</p>
+            <p v-else-if="lastScan.message && lastScan.status !== 'sending'" class="muted tiny">{{ lastScan.message }}</p>
             <button v-if="lastScan.status === 'error'" class="link-btn" @click="scans = scans.filter((entry) => entry.id !== lastScan.id); record(lastScan.code)">Retry</button>
           </div>
         </div>
@@ -390,4 +392,10 @@ onMounted(load);
 .who-role { font-size: 12px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; color: var(--accent, #2563eb); }
 .who-name { font-size: 20px; font-weight: 700; }
 .who-status { justify-content: center; margin-top: 4px; }
+.ogd-says { margin: 6px 0 0; padding: 8px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; }
+.ogd-says.success { background: color-mix(in srgb, #16a34a 14%, transparent); color: #166534; }
+.ogd-says.danger { background: var(--danger-soft); color: var(--danger); }
+.ogd-says.info { background: var(--accent-soft); }
+.ogd-tag { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; letter-spacing: 1px; background: currentColor; }
+.ogd-tag { color: inherit; background: color-mix(in srgb, currentColor 16%, transparent); }
 </style>

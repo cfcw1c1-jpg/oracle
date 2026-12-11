@@ -70,12 +70,58 @@ function spanById(html, id) {
   return '';
 }
 
-// OGD shows its answer as a Bootstrap alert: alert-success, alert-danger, ...
+// The content of <div id="...">...</div>, nested divs included.
+function divById(html, id) {
+  const start = html.search(new RegExp(`<div[^>]*id="${id}"[^>]*>`, 'i'));
+  if (start < 0) return '';
+  let depth = 0;
+  const tag = /<(\/?)div\b[^>]*>/gi;
+  tag.lastIndex = start;
+  let match;
+  let open = -1;
+  while ((match = tag.exec(html))) {
+    if (!match[1]) {
+      if (depth === 0) open = tag.lastIndex;
+      depth += 1;
+    } else {
+      depth -= 1;
+      if (depth === 0) return html.slice(open, match.index);
+    }
+  }
+  return '';
+}
+
+// OGD shows its answer as a Bootstrap alert (alert-success, alert-danger, ...)
+// and plays a sound: beeperror.wav for an error. The text is kept word for
+// word, so Oracle shows exactly what OGD said.
 function readAlert(fragment) {
   if (!fragment || !fragment.trim()) return null;
-  const tone = fragment.match(/alert-(success|danger|warning|info)/i)?.[1]?.toLowerCase() ?? null;
-  const message = text(fragment);
+  const sound = fragment.match(/<source[^>]*src="([^"]*)"/i)?.[1] ?? '';
+  const tone = fragment.match(/alert-(success|danger|warning|info)/i)?.[1]?.toLowerCase()
+    ?? (/error|fail/i.test(sound) ? 'danger' : sound ? 'success' : null);
+  const message = text(fragment.replace(/<button[\s\S]*?<\/button>/gi, ''));
   return message ? { tone, message } : null;
+}
+
+// Sign-in page: OGD's message is in lblError; when the reply has no alert,
+// whatever OGD shows between the event banner and the footer links is the
+// message (form fields and links left out).
+function signInMessage(html) {
+  const alert = readAlert(spanById(html, 'lblError'));
+  if (alert) return alert;
+  const start = html.search(/<span[^>]*id="lblError"/i);
+  if (start < 0) return null;
+  // Up to the footer links (Forgot your password?, No account yet?), cut
+  // before the tag that holds them so no half tag is left.
+  const tail = html.slice(start);
+  const end = tail.search(/forgotpw\.aspx|login\.aspx|&copy;/i);
+  const rest = (end < 0 ? tail : tail.slice(0, end)).replace(/<[^>]*$/, '');
+  const cleaned = rest
+    .replace(/<(script|style|label|button|select|a)\b[\s\S]*?<\/\1>/gi, '')
+    .replace(/<input[^>]*>/gi, '');
+  const message = text(cleaned);
+  if (!message) return null;
+  return readAlert(`<div>${cleaned}</div>`) ?? { tone: null, message };
 }
 
 function readEvent(html) {
@@ -98,7 +144,7 @@ function readEvent(html) {
     venue: venueLine ? venueLine.replace(/^@\s*/, '') : null,
     attendeeCount: Number.isFinite(count) ? count : null,
     hasForm: /id="txtMemberID"/i.test(html),
-    notice: readAlert(spanById(html, 'lblError')),
+    notice: signInMessage(html),
   };
 }
 
@@ -123,7 +169,10 @@ export async function ogdScan(params, code) {
   if (!idno) throw new HttpError(400, 'Scan a QR code or type a Member ID first.');
   if (idno.length > 200) throw new HttpError(400, 'That QR code is too long to be a CFC ID.');
   const html = await (await get(`${BASE}qr.aspx?${query(params, { mode: 'scan', idno })}`)).text();
-  return { idno, ...outcome(readAlert(spanById(html, 'lblMessage'))) };
+  // The alert in lblMessage; failing that, anything else OGD wrote in
+  // divMessage (its New QR Scan / Close buttons left out).
+  const alert = readAlert(spanById(html, 'lblMessage')) ?? readAlert(divById(html, 'divMessage'));
+  return { idno, ...outcome(alert), ogd: alert };
 }
 
 const hidden = (html, name) => html.match(new RegExp(`name="${name}"[^>]*value="([^"]*)"`, 'i'))?.[1] ?? '';
@@ -152,6 +201,7 @@ export async function ogdSignIn(params, memberId, password) {
   })).text();
   const event = readEvent(html);
   const result = outcome(event.notice);
+  result.ogd = event.notice;
   // Some OGD replies show the thank-you outside the alert; a sign-in with no
   // error that raised the count is a success.
   return { ...result, event };
