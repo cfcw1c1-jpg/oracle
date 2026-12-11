@@ -10,6 +10,7 @@ export const router = createRouter({
     { path: '/activity-attendance', component: () => import('./views/public/ActivityAttendance.vue'), meta: { public: true } },
     { path: '/attendance-scanner', component: () => import('./views/public/AttendanceScanner.vue'), meta: { public: true } },
     { path: '/ogd-attendance', component: () => import('./views/public/OgdAttendance.vue'), meta: { public: true } },
+    { path: '/member-qr', component: () => import('./views/public/MemberQrGenerator.vue'), meta: { public: true } },
     { path: '/shared-materials', component: () => import('./views/public/SharedMaterials.vue'), meta: { public: true } },
     { path: '/clp-registration', component: () => import('./views/public/ClpRegistration.vue'), meta: { public: true } },
     { path: '/:tab?', component: () => import('./layouts/AppShell.vue') },
