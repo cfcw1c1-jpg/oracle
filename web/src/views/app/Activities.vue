@@ -1,6 +1,6 @@
 <script setup>
 import { CalendarPlus, Check, Clock, Copy, CopyPlus, Users, Download, ExternalLink, Infinity as InfinityIcon, Link2, Mail, Pencil, QrCode, RefreshCw, Send, Trash2, UserPlus, X } from 'lucide-vue-next';
-import { computed, markRaw, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, markRaw, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import AppModal from '@/components/AppModal.vue';
 import DataTable from '@/components/DataTable.vue';
 import LoadingBlock from '@/components/LoadingBlock.vue';
@@ -76,6 +76,16 @@ const runningIds = ref(new Set());
 const rowErrors = ref({});
 const isSyncingAll = ref(false);
 const pushingIds = ref(new Set());
+// "Save in Oracle only": nothing goes to OGD on its own (saving, adding
+// attendees, offline adds syncing). The Push buttons still work when clicked.
+// Kept on this device, for testing without touching OGD.
+const HOLD_KEY = 'oracle-activities-hold-ogd';
+const holdPushes = ref(localStorage.getItem(HOLD_KEY) === '1');
+watch(holdPushes, (isOn) => {
+  if (isOn) localStorage.setItem(HOLD_KEY, '1');
+  else localStorage.removeItem(HOLD_KEY);
+  editor.pushAfter = !isOn;
+});
 const sendingIds = ref(new Set());
 const actionErrors = ref({});
 const copied = ref('');
@@ -408,7 +418,7 @@ async function onOutboxSynced(event) {
   await load();
   for (const activityId of new Set(attendance.map((item) => item.payload.activityId))) {
     const activity = activities.value.find((entry) => entry.id === activityId);
-    if (activity?.isInOgd && activity.pendingInOgd && !sendingIds.value.has(activity.id)) sendAttendees(activity);
+    if (!holdPushes.value && activity?.isInOgd && activity.pendingInOgd && !sendingIds.value.has(activity.id)) sendAttendees(activity);
   }
 }
 const onBackOnline = () => load();
@@ -639,7 +649,7 @@ const SOURCE_LABELS = { ogd: 'OGD', oracle: 'Oracle', link: 'Attendance link', s
 
 // ---------- New / edit ----------
 
-const editor = reactive({ open: false, saving: false, pushAfter: true, error: '', saved: null, copiedFrom: null, form: {} });
+const editor = reactive({ open: false, saving: false, pushAfter: !holdPushes.value, error: '', saved: null, copiedFrom: null, form: {} });
 const memberCache = ref({});
 const membersState = reactive({ status: 'idle', message: '' });
 const memberSearch = ref('');
@@ -679,14 +689,14 @@ async function ensureMembers(areaId) {
 }
 
 function openNew() {
-  Object.assign(editor, { open: true, saving: false, error: '', saved: null, pushAfter: true, copiedFrom: null, form: blankForm() });
+  Object.assign(editor, { open: true, saving: false, error: '', saved: null, pushAfter: !holdPushes.value, copiedFrom: null, form: blankForm() });
   memberSearch.value = '';
   ensureMembers(editor.form.areaId);
 }
 
 function openEdit(activity) {
   Object.assign(editor, {
-    open: true, saving: false, error: '', saved: null, pushAfter: true, copiedFrom: null,
+    open: true, saving: false, error: '', saved: null, pushAfter: !holdPushes.value, copiedFrom: null,
     form: {
       id: activity.id, areaId: activity.areaId, name: activity.name, activityType: activity.activityType ?? '', areaName: activity.areaName ?? '',
       start: toLocalInput(activity.startsAt), end: toLocalInput(activity.endsAt), teamLeader: activity.teamLeader ?? '',
@@ -704,7 +714,7 @@ function openEdit(activity) {
 function openDuplicate(activity) {
   const attendeeIds = [...new Set(activity.attendees.filter((attendee) => attendee.memberId).map((attendee) => attendee.memberId))];
   Object.assign(editor, {
-    open: true, saving: false, error: '', saved: null, pushAfter: true,
+    open: true, saving: false, error: '', saved: null, pushAfter: !holdPushes.value,
     copiedFrom: { name: activity.name, start: toLocalInput(activity.startsAt), skipped: activity.attendees.filter((attendee) => !attendee.memberId).length },
     form: {
       id: null, areaId: activity.areaId, name: activity.name, activityType: activity.activityType ?? '', areaName: activity.areaName || (chapterById.value.get(activity.areaId)?.chapter ?? ''),
@@ -781,6 +791,12 @@ async function submitEditor() {
   }
 }
 
+// Saves in Oracle without pushing to OGD, whatever the checkbox says.
+function saveOnly() {
+  editor.pushAfter = false;
+  submitEditor();
+}
+
 const savedActivity = computed(() => (editor.saved ? activities.value.find((activity) => activity.id === editor.saved.id) ?? editor.saved : null));
 
 // ---------- Adding attendees to an existing activity ----------
@@ -815,7 +831,7 @@ async function confirmAddAttendees() {
     replaceActivity(updated);
     addingFor.value = null;
     // Added in Oracle means added in OGD too, when the activity is there.
-    if (updated.isInOgd && updated.pendingInOgd) sendAttendees(updated);
+    if (!holdPushes.value && updated.isInOgd && updated.pendingInOgd) sendAttendees(updated);
   } catch (error) {
     if (isNetworkError(error)) await queueAttendance(activity, { add: addSelection.value });
     else actionErrors.value = { ...actionErrors.value, [activity.id]: error.message };
@@ -937,6 +953,11 @@ onBeforeUnmount(() => {
       </div>
       <p v-if="isBusy" class="muted small busy-note">Dates are locked while syncing from OGD. They unlock when it finishes.</p>
     </div>
+    <label class="row gap check hold-toggle"><input v-model="holdPushes" type="checkbox" />
+      <span>Save in Oracle only <span class="muted small">(don't push to OGD automatically; the Push buttons still work)</span></span>
+    </label>
+    <p v-if="holdPushes" class="notice" role="status">OGD pushes are on hold on this device. New and edited activities and added attendees are saved in Oracle only; nothing is sent to OGD unless you click a Push button. Untick "Save in Oracle only" to go back to normal.</p>
+
     <p class="muted small range-note">Showing activities that start from {{ range.from }} until {{ range.to }}. Sync from OGD reads the same range.</p>
 
     <p v-if="isBusy" class="notice">{{ isSingle ? 'Oracle' : 'Each chapter' }} signs in to OGD and opens every activity in the range for its details and attendees, which can take a few minutes. Keep this page open until it finishes.</p>
@@ -1358,6 +1379,7 @@ onBeforeUnmount(() => {
         </template>
         <template v-else>
           <button class="btn" :disabled="editor.saving" @click="editor.open = false">Cancel</button>
+          <button v-if="editor.pushAfter && chapterById.get(editor.form.areaId)?.isReady" class="btn" :disabled="editor.saving" @click="saveOnly">Save Only</button>
           <button class="btn btn-primary" :disabled="editor.saving" @click="submitEditor">{{ editor.saving ? 'Saving…' : (editor.pushAfter && chapterById.get(editor.form.areaId)?.isReady ? 'Save and push to OGD' : 'Save') }}</button>
         </template>
       </template>
@@ -1423,6 +1445,7 @@ onBeforeUnmount(() => {
 }
 .presets { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 2px; }
 .range-note { margin: -4px 0 0; }
+.hold-toggle { margin: 4px 0 0; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 0; }
 .section-head.sub { padding: 0; }
 .section-title { font-size: 15px; font-weight: var(--fw-heading); margin: 0; }
