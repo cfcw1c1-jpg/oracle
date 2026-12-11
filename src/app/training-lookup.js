@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { supabase } from '../../lib/supabase';
+import MemberQr from '../components/member-qr';
 import PrivacyConsentGate from '../components/privacy-consent-gate';
 import { parseTrainingName, TRAINING_COLUMNS } from '../screens/PfoList';
 
@@ -195,6 +196,8 @@ export default function TrainingLookup() {
                 <Text style={styles.memberId}>Member ID: {selectedMember.MemberIDNo}</Text>
               </View>
             </View>
+
+            <MemberQr member={selectedMember} />
 
             {historyError ? (
               <Text style={styles.errorText}>{historyError}</Text>
