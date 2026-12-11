@@ -2,6 +2,7 @@ import { createAdminClient, fetchAllRows, HttpError, route } from './_lib/access
 import { attendeeKey, eventEndsAt, memberName, newAttendees } from './_lib/activities.mjs';
 import { normalizeText } from './_lib/ogdActivities.mjs';
 import { scanKeyKind } from './_lib/secrets.mjs';
+import { ogdEventInfo, ogdEventParams, ogdScan, ogdSignIn } from './_lib/ogdAttendance.mjs';
 
 // Two public ways to record attendance for one activity, no sign-in:
 //
@@ -15,6 +16,10 @@ import { scanKeyKind } from './_lib/secrets.mjs';
 // alone cannot open the scanner.
 //
 // The token is a random UUID, so a link only reaches its own activity.
+//
+// OGD attendance (/ogd-attendance?m=CFC&e=...): the same m and e as an OGD
+// attendance link; scans and sign-ins go straight to that OGD event
+// (_lib/ogdAttendance.mjs). Requests carry ogd=1 (GET) or ogd: true (POST).
 
 const TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_IDS_PER_REQUEST = 50;
@@ -103,6 +108,7 @@ const cleanId = (value) => String(value ?? '').trim().toUpperCase().slice(0, 40)
 
 export const GET = route(async (request) => {
   const params = new URL(request.url).searchParams;
+  if (params.get('ogd') === '1') return { event: await ogdEventInfo(ogdEventParams(params.get('m'), params.get('e'))) };
   const db = createAdminClient();
   const row = await findActivity(db, params.get('token'));
   if (params.has('key')) {
@@ -158,6 +164,13 @@ async function recordScans(db, body) {
 export const POST = route(async (request) => {
   const body = await request.json().catch(() => null);
   if (!body) throw new HttpError(400, 'Invalid request.');
+  if (body.ogd === true) {
+    const event = ogdEventParams(body.m, body.e);
+    if (body.password !== undefined) return ogdSignIn(event, body.memberId, body.password);
+    const result = await ogdScan(event, body.code);
+    const info = await ogdEventInfo(event).catch(() => null);
+    return { ...result, attendeeCount: info?.attendeeCount ?? null };
+  }
   const db = createAdminClient();
   if (body.key !== undefined) return recordScans(db, body);
 

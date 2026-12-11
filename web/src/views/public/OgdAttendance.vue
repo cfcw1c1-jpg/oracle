@@ -1,0 +1,378 @@
+<script setup>
+import { CalendarDays, Camera, CameraOff, CheckCircle2, Clock, Fingerprint, Link as LinkIcon, MapPin, QrCode, RefreshCw, SwitchCamera, Users, X, XCircle } from 'lucide-vue-next';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import LoadingBlock from '@/components/LoadingBlock.vue';
+import PasswordField from '@/components/PasswordField.vue';
+import PublicShell from '@/components/PublicShell.vue';
+import { useQrCamera } from '@/composables/useQrCamera';
+import { memberIdFromQr } from '@/lib/memberQr';
+
+// Attendance for an OGD event, opened with the same m and e as the OGD link:
+//   https://www.cfcglobaldata.com/attendance/?m=CFC&e=668DED27X1D28X43
+//   → /ogd-attendance?m=CFC&e=668DED27X1D28X43
+// Works like OGD's own page: sign in with Member ID and password, or press the
+// QR button and scan members' ID QR codes. Every scan goes straight to that
+// OGD event (through /api/activity-attendance with ogd), nothing is kept in
+// Oracle. Nothing about the event is fixed in code: the page also takes the
+// whole OGD link as ?link=..., and without one shows a box to paste it;
+// "Change link" switches to another OGD activity.
+
+const route = useRoute();
+const router = useRouter();
+const OGD_HOST = /(^|\.)cfcglobaldata\.com$/i;
+
+// m and e from an OGD attendance link, or null if it is not one.
+function paramsFromLink(link) {
+  try {
+    const url = new URL(String(link ?? '').trim());
+    const m = url.searchParams.get('m');
+    const e = url.searchParams.get('e');
+    return OGD_HOST.test(url.hostname) && m && e ? { m: m.trim(), e: e.trim() } : null;
+  } catch {
+    return null;
+  }
+}
+
+const params = computed(() => {
+  const m = typeof route.query.m === 'string' ? route.query.m.trim() : '';
+  const e = typeof route.query.e === 'string' ? route.query.e.trim() : '';
+  if (m && e) return { m, e };
+  return typeof route.query.link === 'string' ? paramsFromLink(route.query.link) : null;
+});
+const ogdLink = computed(() => (params.value ? `https://www.cfcglobaldata.com/attendance/?m=${encodeURIComponent(params.value.m)}&e=${encodeURIComponent(params.value.e)}` : ''));
+
+const event = ref(null);
+const loadError = ref('');
+const isLoading = ref(false);
+
+// ---------- Paste an OGD link ----------
+
+const pasted = ref('');
+const pasteError = ref('');
+function openPasted() {
+  pasteError.value = '';
+  const next = paramsFromLink(pasted.value);
+  if (!next) {
+    pasteError.value = 'Paste the whole OGD attendance link, like https://www.cfcglobaldata.com/attendance/?m=CFC&e=…';
+    return;
+  }
+  resetEvent();
+  router.push({ query: next });
+}
+
+function resetEvent() {
+  stop();
+  scannerOpen.value = false;
+  event.value = null;
+  loadError.value = '';
+  scans.value = [];
+  signInResult.value = null;
+  password.value = '';
+}
+
+// Back to the paste box, for another OGD activity.
+function changeLink() {
+  pasted.value = ogdLink.value;
+  resetEvent();
+  router.push({ query: {} });
+}
+
+// Opening the page with another link (back/forward) loads that activity.
+watch(params, (next, previous) => {
+  if (next && (next.m !== previous?.m || next.e !== previous?.e)) {
+    resetEvent();
+    load();
+  }
+});
+
+async function call(init) {
+  const response = await fetch(init ? '/api/activity-attendance' : `/api/activity-attendance?ogd=1&m=${encodeURIComponent(params.value.m)}&e=${encodeURIComponent(params.value.e)}`, init && {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ogd: true, ...params.value, ...init }),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload) throw new Error(payload?.error || (navigator.onLine ? 'Something went wrong. Try again.' : 'No internet connection.'));
+  return payload;
+}
+
+async function load() {
+  if (!params.value) return;
+  isLoading.value = !event.value;
+  try {
+    event.value = (await call()).event;
+    loadError.value = '';
+  } catch (error) {
+    if (!event.value) loadError.value = error.message;
+  } finally {
+    isLoading.value = false;
+  }
+}
+
+// ---------- Sign in with Member ID and password ----------
+
+const memberId = ref('');
+const password = ref('');
+const isSigningIn = ref(false);
+const signInResult = ref(null);
+
+async function signIn() {
+  if (isSigningIn.value) return;
+  isSigningIn.value = true;
+  signInResult.value = null;
+  const before = event.value?.attendeeCount;
+  try {
+    const result = await call({ memberId: memberId.value, password: password.value });
+    if (result.event?.name) event.value = { ...event.value, ...result.event, notice: null };
+    const count = result.event?.attendeeCount;
+    const status = result.status === 'unknown' && Number.isFinite(count) && Number.isFinite(before) && count > before ? 'added' : result.status;
+    signInResult.value = { status, message: status === 'added' && result.status === 'unknown' ? 'Signed in. Your attendance was recorded.' : result.message };
+    if (status === 'added' || status === 'already') password.value = '';
+  } catch (error) {
+    signInResult.value = { status: 'error', message: error.message };
+  } finally {
+    isSigningIn.value = false;
+  }
+}
+
+// ---------- QR scanner ----------
+
+const scannerOpen = ref(false);
+const video = ref(null);
+const scans = ref([]);
+const flash = ref(null);
+const typedId = ref('');
+let flashTimer = null;
+
+const STATUS = {
+  sending: { label: 'Sending…', tone: 'info' },
+  added: { label: 'Recorded', tone: 'success' },
+  already: { label: 'Already recorded', tone: 'info' },
+  unknown: { label: 'Sent', tone: 'info' },
+  error: { label: 'Not recorded', tone: 'danger' },
+};
+
+// What OGD gets as idno: the code's text, as OGD's own scanner sends it, or
+// the Member ID when the code is a link carrying one.
+function codeToSend(text) {
+  const raw = String(text ?? '').trim();
+  if (/^https?:\/\//i.test(raw)) return memberIdFromQr(raw);
+  return raw.toUpperCase();
+}
+
+const { camera, start, stop, switchCamera } = useQrCamera(video, (text) => {
+  if (/cfcglobaldata\.com\/attendance|\/ogd-attendance\?/i.test(text)) {
+    feedback('error', 'That is an attendance link, not a member QR code.');
+    return;
+  }
+  const code = codeToSend(text);
+  if (!code) feedback('error', 'This QR code has no Member ID.');
+  else record(code);
+});
+
+async function openScanner() {
+  scannerOpen.value = true;
+  await nextTick();
+  start();
+}
+function closeScanner() {
+  stop();
+  scannerOpen.value = false;
+  load();
+}
+
+let audio = null;
+function beep(ok) {
+  try {
+    audio ??= new (window.AudioContext || window.webkitAudioContext)();
+    const tone = audio.createOscillator();
+    const gain = audio.createGain();
+    tone.frequency.value = ok ? 880 : 220;
+    gain.gain.value = 0.08;
+    tone.connect(gain).connect(audio.destination);
+    tone.start();
+    tone.stop(audio.currentTime + (ok ? 0.12 : 0.3));
+  } catch {
+    // No sound available.
+  }
+}
+
+function feedback(status, text) {
+  const tone = STATUS[status]?.tone ?? 'danger';
+  flash.value = { tone, text };
+  if (status === 'sending') return;
+  beep(status !== 'error');
+  navigator.vibrate?.(status === 'error' ? [60, 60, 60] : 80);
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { flash.value = null; }, 3500);
+}
+
+async function record(code) {
+  const earlier = scans.value.find((scan) => scan.code === code && scan.status !== 'error');
+  if (earlier) {
+    feedback(earlier.status === 'sending' ? 'sending' : 'already', `Already scanned: ${code}`);
+    return;
+  }
+  const scan = { id: crypto.randomUUID(), code, status: 'sending', message: '', at: new Date().toISOString() };
+  scans.value = [scan, ...scans.value.filter((entry) => entry.code !== code)];
+  feedback('sending', `Sending ${code} to OGD…`);
+  const update = (patch) => { scans.value = scans.value.map((entry) => (entry.id === scan.id ? { ...entry, ...patch } : entry)); };
+  try {
+    const result = await call({ code });
+    update({ status: result.status, message: result.message });
+    if (Number.isFinite(result.attendeeCount) && event.value) event.value = { ...event.value, attendeeCount: result.attendeeCount };
+    feedback(result.status, `${code}: ${result.message}`);
+  } catch (error) {
+    update({ status: 'error', message: error.message });
+    feedback('error', `${code}: ${error.message}`);
+  }
+}
+
+function submitTyped() {
+  const code = codeToSend(typedId.value);
+  if (!code) return;
+  record(code);
+  typedId.value = '';
+}
+
+const recorded = computed(() => scans.value.filter((scan) => scan.status === 'added').length);
+
+function formatTime(iso) {
+  return new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(new Date(iso));
+}
+
+onMounted(load);
+</script>
+
+<template>
+  <PublicShell subtitle="OGD ATTENDANCE">
+    <section class="card card-pad stack">
+      <form v-if="!params" class="stack" @submit.prevent="openPasted">
+        <h1 class="page-title">OGD Activity Attendance</h1>
+        <p class="muted small">Paste the OGD attendance link of the activity. Members can then sign in, or you can scan their ID QR codes, and each one is recorded on that OGD activity.</p>
+        <label class="field"><span class="field-label">OGD attendance link</span><input v-model="pasted" class="input" placeholder="https://www.cfcglobaldata.com/attendance/?m=CFC&e=…" autocomplete="off" spellcheck="false" /></label>
+        <p v-if="pasteError" class="notice error small">{{ pasteError }}</p>
+        <button class="btn btn-primary btn-block" :disabled="!pasted.trim()">Open Attendance</button>
+      </form>
+
+      <LoadingBlock v-else-if="isLoading" variant="text" :rows="4" />
+
+      <div v-else-if="!event" class="center">
+        <LinkIcon :size="40" class="muted" />
+        <h1 class="page-title">Attendance Not Available</h1>
+        <p class="muted">{{ loadError }}</p>
+        <div class="actions"><button class="btn" @click="load"><RefreshCw :size="15" />Try Again</button><button class="btn" @click="changeLink"><LinkIcon :size="15" />Change link</button></div>
+      </div>
+
+      <template v-else>
+        <div class="banner">
+          <p v-if="event.area" class="area" :title="event.areaPath || ''">{{ event.area }}</p>
+          <p class="title">{{ event.name }}</p>
+          <p v-if="event.when" class="row small center-row"><CalendarDays :size="14" />{{ event.when }}</p>
+          <p v-if="event.venue" class="row small center-row"><MapPin :size="14" />{{ event.venue }}</p>
+          <p v-if="event.attendeeCount !== null" class="row small center-row muted"><Users :size="14" />{{ event.attendeeCount }} attendee{{ event.attendeeCount === 1 ? '' : 's' }}</p>
+        </div>
+
+        <p v-if="event.notice" class="notice small" :class="event.notice.tone === 'success' ? 'success' : 'error'">{{ event.notice.message }}</p>
+
+        <template v-if="!scannerOpen">
+          <form v-if="event.hasForm" class="stack" @submit.prevent="signIn">
+            <label class="field"><span class="sr-only">Member ID or Username</span><span class="icon-input"><Fingerprint :size="17" /><input v-model="memberId" class="input" maxlength="16" placeholder="Member ID or Username" autocapitalize="characters" autocomplete="username" spellcheck="false" required /></span></label>
+            <PasswordField v-model="password" placeholder="Password" autocomplete="current-password" :maxlength="50" />
+            <div class="actions">
+              <button class="btn btn-primary grow" :disabled="isSigningIn || !memberId.trim() || !password">{{ isSigningIn ? 'Signing in…' : 'Sign in for attendance' }}</button>
+              <button type="button" class="btn btn-qr" title="Sign in using a CFC QR code" aria-label="Scan member QR codes" @click="openScanner"><QrCode :size="22" /></button>
+            </div>
+            <p v-if="signInResult" class="notice small" :class="signInResult.status === 'error' ? 'error' : 'success'">{{ signInResult.message }}</p>
+          </form>
+          <button v-else type="button" class="btn btn-qr btn-block" @click="openScanner"><QrCode :size="20" />Scan Member QR Codes</button>
+          <div class="links small">
+            <a href="https://www.couplesforchristglobal.org/forgotpw.aspx" target="_blank" rel="noopener">Forgot your password?</a>
+            <a href="https://www.couplesforchristglobal.org/login.aspx" target="_blank" rel="noopener">No account yet?</a>
+          </div>
+        </template>
+
+        <div v-else class="stack">
+          <div class="row between">
+            <h2 class="card-title">Scan Member QR Codes</h2>
+            <button class="btn" @click="closeScanner"><X :size="16" />Close</button>
+          </div>
+          <div class="viewer" :class="{ live: camera.state === 'on' }">
+            <video ref="video" muted playsinline autoplay aria-label="Camera view for scanning member QR codes" />
+            <div v-if="camera.state === 'on'" class="frame" aria-hidden="true" />
+            <div v-if="camera.state !== 'on'" class="viewer-idle">
+              <CameraOff v-if="camera.state === 'error'" :size="36" />
+              <Camera v-else :size="36" />
+              <p class="small">{{ camera.state === 'starting' ? 'Starting the camera…' : camera.state === 'error' ? camera.error : 'Press Start Camera, then point it at a member\'s ID QR code.' }}</p>
+            </div>
+            <div v-if="flash" class="flash" :class="flash.tone" role="status" aria-live="assertive">{{ flash.text }}</div>
+          </div>
+          <div class="actions">
+            <button v-if="camera.state !== 'on'" class="btn btn-primary grow" :disabled="camera.state === 'starting'" @click="start"><Camera :size="16" />{{ camera.state === 'error' ? 'Try Again' : 'Start Camera' }}</button>
+            <button v-else class="btn grow" @click="stop"><CameraOff :size="16" />Stop Camera</button>
+            <button v-if="camera.state === 'on' && camera.canSwitch" class="btn" title="Use the other camera" @click="switchCamera"><SwitchCamera :size="16" />Switch</button>
+          </div>
+          <form class="actions" @submit.prevent="submitTyped">
+            <span class="icon-input grow"><Fingerprint :size="17" /><input v-model="typedId" class="input" placeholder="Or type a Member ID" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="send" /></span>
+            <button class="btn" :disabled="!typedId.trim()">Add</button>
+          </form>
+          <p class="muted tiny">Each code is sent straight to the OGD activity, the same as OGD's own QR scanner.<template v-if="recorded"> {{ recorded }} recorded from this device.</template></p>
+
+          <div v-if="scans.length" class="stack list">
+            <div v-for="scan in scans" :key="scan.id" class="scan">
+              <CheckCircle2 v-if="scan.status === 'added' || scan.status === 'already'" :size="18" class="text-success" />
+              <Clock v-else-if="scan.status === 'sending' || scan.status === 'unknown'" :size="18" class="muted" />
+              <XCircle v-else :size="18" class="text-danger" />
+              <div class="grow scan-text">
+                <span class="strong">{{ scan.code }}</span>
+                <span class="muted tiny">{{ formatTime(scan.at) }}<template v-if="scan.message"> · {{ scan.message }}</template></span>
+              </div>
+              <span class="pill" :class="STATUS[scan.status].tone">{{ STATUS[scan.status].label }}</span>
+              <button v-if="scan.status === 'error'" class="link-btn" @click="scans = scans.filter((entry) => entry.id !== scan.id); record(scan.code)">Retry</button>
+            </div>
+          </div>
+        </div>
+
+        <p class="muted tiny center-text">OGD activity: <a :href="ogdLink" target="_blank" rel="noopener">{{ ogdLink }}</a> · <button type="button" class="link-btn" @click="changeLink">Change link</button></p>
+      </template>
+    </section>
+  </PublicShell>
+</template>
+
+<style scoped>
+.center { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding: 20px 0; }
+.banner { display: flex; flex-direction: column; gap: 4px; padding: 14px; text-align: center; background: var(--accent-soft); border-radius: var(--radius-sm); }
+.banner p { margin: 0; }
+.area { font-weight: 700; letter-spacing: 6px; font-size: 13px; }
+.title { font-size: 19px; font-weight: 700; }
+.row { display: flex; align-items: center; gap: 6px; }
+.center-row { justify-content: center; }
+.between { justify-content: space-between; }
+.grow { flex: 1; min-width: 0; }
+.actions { display: flex; gap: 8px; }
+.actions .btn { min-height: 44px; }
+.btn-qr { background: #17a2b8; border-color: #17a2b8; color: #fff; min-width: 64px; }
+.btn-qr:hover { background: #138496; border-color: #117a8b; }
+.notice { margin: 0; padding: 8px 12px; border-radius: var(--radius-sm); }
+.notice.success { background: color-mix(in srgb, #16a34a 14%, transparent); color: #166534; }
+.links { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.center-text { text-align: center; word-break: break-all; margin: 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.icon-input { position: relative; display: flex; align-items: center; }
+.icon-input svg { position: absolute; left: 11px; color: var(--muted); }
+.icon-input .input { padding-left: 36px; width: 100%; }
+
+.viewer { position: relative; aspect-ratio: 1 / 1; max-height: 62vh; width: 100%; margin: 0 auto; border-radius: 14px; overflow: hidden; background: #0b0f17; color: #cbd5e1; }
+.viewer video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.viewer:not(.live) video { visibility: hidden; }
+.frame { position: absolute; inset: 18%; border: 3px solid rgba(255, 255, 255, 0.9); border-radius: 16px; box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.35); pointer-events: none; }
+.viewer-idle { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; }
+.viewer-idle p { margin: 0; max-width: 320px; }
+.flash { position: absolute; left: 12px; right: 12px; bottom: 12px; padding: 10px 14px; border-radius: 10px; font-weight: 600; font-size: 14px; text-align: center; color: #fff; }
+.flash.success { background: #15803d; }
+.flash.info { background: #1d4ed8; }
+.flash.danger { background: #b91c1c; }
+
+.list { gap: 0; }
+.scan { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.scan-text { display: flex; flex-direction: column; gap: 2px; }
+</style>
