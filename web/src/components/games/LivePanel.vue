@@ -9,11 +9,12 @@ import { qrSvg } from '@/lib/qr';
 const props = defineProps({ host: { type: Object, required: true }, players: Boolean });
 const showQr = ref(null); // 'display' | 'play'
 const copied = ref('');
-const qrImage = computed(() => (showQr.value ? qrSvg(props.host.links.value[showQr.value]) : ''));
+const qrImage = computed(() => (showQr.value && props.host.links.value[showQr.value] ? qrSvg(props.host.links.value[showQr.value]) : ''));
 const status = computed(() => props.host.status.value);
 
 async function copy(kind) {
   const link = props.host.links.value[kind];
+  if (!link) return;
   try {
     await navigator.clipboard.writeText(link);
     copied.value = kind;
@@ -52,7 +53,7 @@ const label = computed(() => {
         <span class="muted tiny">{{ host.players.value }} phone{{ host.players.value === 1 ? '' : 's' }} connected</span>
       </div>
       <p class="muted tiny">Players open this on their phones. The display screen also shows it as a QR code.</p>
-      <input class="input link-input" :value="host.links.value.play" readonly aria-label="Players' link" @focus="$event.target.select()" />
+      <input class="input link-input" :value="host.links.value.play" placeholder="Preparing…" readonly aria-label="Players' link" @focus="$event.target.select()" />
       <div class="row-btns">
         <button class="btn btn-sm btn-primary" @click="copy('play')"><Copy :size="13" />{{ copied === 'play' ? 'Copied' : 'Copy' }}</button>
         <a class="btn btn-sm" :href="host.links.value.play" target="_blank" rel="noopener"><ExternalLink :size="13" />Open</a>

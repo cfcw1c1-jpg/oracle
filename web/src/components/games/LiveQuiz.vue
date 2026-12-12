@@ -28,15 +28,19 @@ const saved = loadSaved(STORE_KEY, {});
 const quiz = reactive({ questions: SAMPLE, index: 0, phase: 'lobby', players: {}, answers: {}, startedAt: 0, ...saved });
 // A refresh during a question ends it (its clock is gone).
 if (quiz.phase === 'question') quiz.phase = 'result';
+// Players from an earlier visit count again only once their phone rejoins
+// (open phones rejoin by themselves), so a question can still end early.
+Object.values(quiz.players).forEach((player) => { player.active = false; });
 watch(quiz, () => saveLocal(STORE_KEY, quiz), { deep: true });
 
 const question = computed(() => quiz.questions[quiz.index] ?? null);
-const players = computed(() => Object.entries(quiz.players).map(([id, player]) => ({ id, ...player })));
+const allPlayers = computed(() => Object.entries(quiz.players).map(([id, player]) => ({ id, ...player })));
+const players = computed(() => allPlayers.value.filter((player) => player.active));
 const answersNow = computed(() => quiz.answers[question.value?.id] ?? {});
 const answeredCount = computed(() => Object.keys(answersNow.value).length);
 const counts = computed(() => (question.value?.choices ?? []).map((_, choice) => Object.values(answersNow.value).filter((answer) => answer.choice === choice).length));
 const scoreOf = (id) => Object.values(quiz.answers).reduce((total, perQuestion) => total + (perQuestion[id]?.points ?? 0), 0);
-const leaderboard = computed(() => players.value.map((player) => ({ id: player.id, name: player.name, score: scoreOf(player.id) })).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name)));
+const leaderboard = computed(() => allPlayers.value.filter((player) => player.active || scoreOf(player.id) > 0).map((player) => ({ id: player.id, name: player.name, score: scoreOf(player.id) })).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name)));
 
 // ---------- Flow ----------
 
@@ -55,15 +59,14 @@ function endQuestion() {
   if (quiz.phase !== 'question') return;
   clearTimeout(timer);
   quiz.phase = 'result';
-  // Each phone hears how it did.
+  // Each phone hears how it did: one message for all, as many separate
+  // messages at once can go over Realtime's rate limit and be dropped.
   const ranks = new Map(leaderboard.value.map((entry, index) => [entry.id, index + 1]));
-  players.value.forEach((player) => {
+  const results = Object.fromEntries(players.value.map((player) => {
     const answer = answersNow.value[player.id];
-    host?.reply(player.id, {
-      type: 'result', questionId: question.value.id, answered: Boolean(answer), correct: Boolean(answer?.points),
-      points: answer?.points ?? 0, total: scoreOf(player.id), rank: ranks.get(player.id), of: players.value.length,
-    });
-  });
+    return [player.id, { answered: Boolean(answer), correct: Boolean(answer?.points), points: answer?.points ?? 0, total: scoreOf(player.id), rank: ranks.get(player.id), of: leaderboard.value.length }];
+  }));
+  host?.toPlayers({ type: 'results', questionId: question.value.id, results });
 }
 function showLeaderboard() {
   quiz.phase = 'leaderboard';
@@ -123,11 +126,11 @@ host?.on('join', (message) => {
     host.reply(message.from, { type: 'joined', ok: false, message: 'Enter your name.' });
     return;
   }
-  quiz.players[message.from] = { name };
+  quiz.players[message.from] = { name, active: true };
   host.reply(message.from, { type: 'joined', ok: true, name });
 });
 host?.on('answer', (message) => {
-  if (quiz.phase !== 'question' || message.questionId !== question.value?.id || !quiz.players[message.from]) return;
+  if (quiz.phase !== 'question' || message.questionId !== question.value?.id || !quiz.players[message.from]?.active) return;
   const answers = quiz.answers[question.value.id];
   if (answers[message.from]) return; // first answer counts
   const choice = Number(message.choice);

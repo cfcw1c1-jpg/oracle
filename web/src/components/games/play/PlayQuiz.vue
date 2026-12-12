@@ -27,9 +27,11 @@ const off = props.bus.on((message) => {
     if (!message.ok) { error.value = message.message; return; }
     joined.value = true;
     emit('player', { quizName: message.name });
-  } else if (message.type === 'result') {
-    result.value = message;
-    navigator.vibrate?.(message.correct ? [60, 40, 60] : 200);
+  } else if (message.type === 'results') {
+    const mine = message.results?.[props.player.id];
+    if (!mine || message.questionId !== props.state.questionId) return;
+    result.value = mine;
+    navigator.vibrate?.(mine.correct ? [60, 40, 60] : 200);
   }
 });
 onBeforeUnmount(off);

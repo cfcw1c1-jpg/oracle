@@ -1,7 +1,13 @@
 import { computed, inject, onBeforeUnmount, provide, ref } from 'vue';
-import { displayUrl, loadTokens, openGameChannel, playUrl, renewTokens } from '@/lib/gameLive';
+import { displayUrl, loadSigner, loadTokens, openGameChannel, playUrl, renewTokens } from '@/lib/gameLive';
+import { loadSaved, saveLocal } from '@/lib/gameKit';
 
 const KEY = Symbol('gameHost');
+// The host's signing key (see gameLive.js), kept on this device with the links.
+const SIGNER_KEY = 'oracle-games-host-key:v1';
+// Games played on phones. For the others, phones only hear which game is open:
+// their names, teams and birthdays stay off the players' channel.
+const PHONE_GAMES = new Set(['bingo', 'couple', 'quiz', 'poll']);
 
 // The Games page's live connection, opened once by the page (Games.vue) and
 // shared with whichever game is open, so screens and phones stay connected
@@ -17,12 +23,14 @@ export function provideGameHost() {
   const screens = ref(0);
   const players = ref(0);
   const listeners = new Map();
+  const signer = ref(null);
   let provider = null;
   let screenChannel = null;
   let playChannel = null;
   let timer = 0;
 
-  const links = computed(() => ({ display: displayUrl(tokens.value.display), play: playUrl(tokens.value.play) }));
+  // The players' link carries the host's public key, so it is ready once the key is.
+  const links = computed(() => ({ display: displayUrl(tokens.value.display), play: signer.value ? playUrl(tokens.value.play, signer.value.publicKey) : '' }));
 
   function stateNow() {
     const state = provider ? provider() : { game: null };
@@ -30,9 +38,9 @@ export function provideGameHost() {
   }
   function publishNow() {
     clearTimeout(timer);
-    const message = { type: 'state', state: stateNow() };
-    screenChannel?.send(message);
-    playChannel?.send(message);
+    const state = stateNow();
+    screenChannel?.send({ type: 'state', state });
+    playChannel?.send({ type: 'state', state: PHONE_GAMES.has(state.game) ? state : { game: state.game ?? null } });
   }
   function publish() {
     clearTimeout(timer);
@@ -44,18 +52,33 @@ export function provideGameHost() {
     listeners.get(message.type)?.forEach((fn) => fn(message));
   }
 
-  function connect() {
+  let closed = false;
+  async function connect({ newKey = false } = {}) {
     screenChannel?.close();
     playChannel?.close();
+    playChannel = null;
     status.value = 'connecting';
     screenChannel = openGameChannel('screen', tokens.value.display, 'host', {
       onMessage: handle,
       onStatus: (next) => { status.value = next; if (next === 'live') publish(); },
       onPresence: (found) => { screens.value = found.screens; },
     });
-    playChannel = openGameChannel('play', tokens.value.play, 'host', {
+    signer.value = null;
+    const token = tokens.value.play;
+    let next = null;
+    try {
+      next = await loadSigner(newKey ? null : loadSaved(SIGNER_KEY, null));
+    } catch {
+      return; // No Web Crypto (not https): screens still work, phones cannot join.
+    }
+    if (closed || token !== tokens.value.play) return;
+    saveLocal(SIGNER_KEY, next.jwk);
+    signer.value = next;
+    playChannel = openGameChannel('play', token, 'host', {
+      signer: next,
+      trust: 'players',
       onMessage: handle,
-      onStatus: (next) => { if (next === 'live') publish(); },
+      onStatus: (channelStatus) => { if (channelStatus === 'live') publish(); },
       onPresence: (found) => { players.value = found.players; },
     });
   }
@@ -86,12 +109,13 @@ export function provideGameHost() {
     },
     renew() {
       tokens.value = renewTokens();
-      connect();
+      connect({ newKey: true });
     },
   };
 
   connect();
   onBeforeUnmount(() => {
+    closed = true;
     clearTimeout(timer);
     screenChannel?.close();
     playChannel?.close();

@@ -2,8 +2,8 @@
 import { Gamepad2, MonitorPlay } from 'lucide-vue-next';
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { loadSaved, randomId, saveLocal } from '@/lib/gameKit';
-import { isToken, joinGame } from '@/lib/gameLive';
+import { loadSaved, saveLocal } from '@/lib/gameKit';
+import { isPublicKey, isToken, joinGame, loadSigner, playerIdOf } from '@/lib/gameLive';
 
 // Players' page, opened from the QR on the display screen or the players' link.
 // Shows the phone side of the game the host has open (Bingo card, quiz
@@ -18,15 +18,18 @@ const GAME_NAMES = { roulette: 'Roulette', raffle: 'Prize Raffle', teams: 'Team 
 
 const route = useRoute();
 const token = String(route.query.s ?? '');
-const isValid = isToken(token);
+// The host's public key: only messages it signed are believed (see gameLive.js).
+const hostKey = String(route.query.k ?? '');
+const isValid = isToken(token) && isPublicKey(hostKey);
 
-// This phone's id for this link, so a refresh keeps the same player.
+// This phone's signing key and player id for this link, so a refresh keeps
+// the same player. The id is made from the key, so no one else can use it.
 const PLAYER_KEY = `oracle-game-player:${token}`;
-const player = ref(loadSaved(PLAYER_KEY, null) ?? { id: randomId() });
-saveLocal(PLAYER_KEY, player.value);
+const player = ref(null);
+const failed = ref(false);
 function updatePlayer(changes) {
   player.value = { ...player.value, ...changes };
-  saveLocal(PLAYER_KEY, player.value);
+  saveLocal(PLAYER_KEY, { ...player.value, jwk: signer?.jwk });
 }
 
 const state = ref({});
@@ -35,21 +38,40 @@ const heard = ref(false);
 const listeners = new Set();
 const bus = { on: (fn) => { listeners.add(fn); return () => listeners.delete(fn); } };
 let live = null;
+let signer = null;
+let closed = false;
 
 function send(payload) {
-  live?.send({ ...payload, from: player.value.id });
+  if (player.value) live?.send({ ...payload, from: player.value.id });
 }
 
-onMounted(() => {
+onMounted(async () => {
   if (!isValid) return;
+  const saved = loadSaved(PLAYER_KEY, null) ?? {};
+  try {
+    signer = await loadSigner(saved.jwk);
+  } catch {
+    failed.value = true;
+    return;
+  }
+  if (closed) return;
+  const rest = { ...saved };
+  delete rest.jwk;
+  player.value = { ...rest, id: await playerIdOf(signer.publicKey) };
+  saveLocal(PLAYER_KEY, { ...player.value, jwk: signer.jwk });
   live = joinGame('play', token, 'player', {
+    signer,
+    trust: hostKey,
     onState: (next) => { heard.value = true; state.value = next; },
     // Only messages for everyone, or for this phone.
-    onMessage: (message) => { if (!message.to || message.to === player.value.id) listeners.forEach((fn) => fn(message)); },
+    onMessage: (message) => { if (!message.to || message.to === player.value?.id) listeners.forEach((fn) => fn(message)); },
     onStatus: (next) => { status.value = next; },
   });
 });
-onBeforeUnmount(() => live?.close());
+onBeforeUnmount(() => {
+  closed = true;
+  live?.close();
+});
 
 const playComponent = computed(() => PLAYS[state.value.game] ?? null);
 </script>
@@ -67,7 +89,11 @@ const playComponent = computed(() => PLAYS[state.value.game] ?? null);
         <h1>This link is not valid.</h1>
         <p class="muted">Scan the QR code on the screen again.</p>
       </div>
-      <component :is="playComponent" v-else-if="playComponent" :key="state.game" :state="state" :player="player" :send="send" :bus="bus" @player="updatePlayer" />
+      <div v-else-if="failed" class="card message">
+        <h1>This browser cannot join.</h1>
+        <p class="muted">Open the link in an up-to-date browser such as Chrome or Safari.</p>
+      </div>
+      <component :is="playComponent" v-else-if="playComponent && player" :key="state.game" :state="state" :player="player" :send="send" :bus="bus" @player="updatePlayer" />
       <div v-else class="card message">
         <span class="icon"><component :is="state.game ? MonitorPlay : Gamepad2" :size="34" /></span>
         <h1>{{ state.game ? `${GAME_NAMES[state.game] || 'The game'} is on the screen` : heard ? 'Get ready!' : 'Waiting for the host…' }}</h1>

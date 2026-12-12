@@ -47,18 +47,25 @@ function cluesFor(member, label) {
 const details = ref(new Map());
 const loading = ref(false);
 const loadError = ref('');
+// Each lookup has a number; a slower one for an earlier activity is ignored.
+let lookup = 0;
 watch(() => activity.value?.id, async () => {
+  const mine = ++lookup;
   current.value = null;
   details.value = new Map();
-  if (!activity.value) return;
-  loading.value = true;
   loadError.value = '';
-  try {
-    details.value = await membersByIds(peopleOf(activity.value).map((person) => person.memberId));
-  } catch (error) {
-    loadError.value = error.message || 'Could not load member details.';
-  } finally {
+  if (!activity.value) {
     loading.value = false;
+    return;
+  }
+  loading.value = true;
+  try {
+    const found = await membersByIds(peopleOf(activity.value).map((person) => person.memberId));
+    if (mine === lookup) details.value = found;
+  } catch (error) {
+    if (mine === lookup) loadError.value = error.message || 'Could not load member details.';
+  } finally {
+    if (mine === lookup) loading.value = false;
   }
 });
 

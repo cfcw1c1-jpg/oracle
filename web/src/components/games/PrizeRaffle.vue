@@ -38,9 +38,16 @@ const subtitle = computed(() => (activity.value ? `${formatDay(activity.value.st
 // ---------- Prizes ----------
 // The list is top = biggest. Each prize gives one slot per quantity.
 
+// A prize never has fewer places than winners already drawn for it, so
+// lowering its quantity cannot hide a winner.
+const awardedCount = (prize) => {
+  const indexes = (session.value?.awards ?? []).filter((award) => award.prizeId === prize.id).map((award) => Number(String(award.slotId).split(':').pop()) || 0);
+  return indexes.length ? Math.max(...indexes) + 1 : 0;
+};
+const qtyOf = (prize) => Math.max(1, Number(prize.qty) || 1, awardedCount(prize));
 const slots = computed(() => {
-  const list = (session.value?.prizes ?? []).flatMap((prize) => Array.from({ length: Math.max(1, Number(prize.qty) || 1) }, (_, index) => ({
-    id: `${prize.id}:${index}`, prizeId: prize.id, name: prize.name || 'Prize', index, qty: Math.max(1, Number(prize.qty) || 1),
+  const list = (session.value?.prizes ?? []).flatMap((prize) => Array.from({ length: qtyOf(prize) }, (_, index) => ({
+    id: `${prize.id}:${index}`, prizeId: prize.id, name: prize.name || 'Prize', index, qty: qtyOf(prize),
   })));
   const ordered = settings.order === 'smallest' ? list.reverse() : list;
   // Numbered in drawing order: "1 of 5" is the first of that prize drawn.
@@ -66,6 +73,7 @@ function movePrize(index, step) {
 }
 const prizeHasAwards = (prize) => (session.value?.awards ?? []).some((award) => award.prizeId === prize.id);
 function removePrize(index) {
+  if (prizeHasAwards(session.value.prizes[index])) return; // undo its winners first
   session.value.prizes.splice(index, 1);
 }
 
@@ -214,7 +222,7 @@ function onRotate(degrees) {
           <ul class="prize-list">
             <li v-for="(prize, index) in session.prizes" :key="prize.id">
               <input v-model="prize.name" class="input gh-grow" placeholder="Prize name" aria-label="Prize name" />
-              <input v-model.number="prize.qty" class="input qty" type="number" min="1" max="99" aria-label="How many" />
+              <input v-model.number="prize.qty" class="input qty" type="number" :min="Math.max(1, awardedCount(prize))" max="99" aria-label="How many" @change="prize.qty = qtyOf(prize)" />
               <button class="gh-icon-btn" :disabled="index === 0" aria-label="Move up" @click="movePrize(index, -1)"><ArrowUp :size="13" /></button>
               <button class="gh-icon-btn" :disabled="index === session.prizes.length - 1" aria-label="Move down" @click="movePrize(index, 1)"><ArrowDown :size="13" /></button>
               <button class="gh-icon-btn" :disabled="prizeHasAwards(prize)" :title="prizeHasAwards(prize) ? 'Undo its winners first' : 'Remove'" aria-label="Remove prize" @click="removePrize(index)"><Trash2 :size="13" /></button>

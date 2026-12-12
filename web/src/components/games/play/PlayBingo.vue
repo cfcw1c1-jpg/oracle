@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { colorOf, letterOf, LETTERS, makeCard, PATTERNS } from '@/lib/bingo';
+import { colorOf, letterOf, LETTERS, PATTERNS } from '@/lib/bingo';
 import { loadSaved, saveLocal } from '@/lib/gameKit';
 
 // Bingo on a player's phone: join with Member ID or name, get a card, mark it
@@ -11,7 +11,9 @@ const emit = defineEmits(['player']);
 const joinText = ref(props.player.bingoText ?? '');
 const joining = ref(false);
 const joinError = ref('');
-const joined = ref(props.player.bingo && props.player.bingo.round === props.state.round ? props.player.bingo : null);
+// { card, label, round }: the host sends the card, so no Member ID reaches the phone.
+const isCard = (card) => Array.isArray(card) && card.length === 5 && card.every((column) => Array.isArray(column) && column.length === 5);
+const joined = ref(props.player.bingo && props.player.bingo.round === props.state.round && isCard(props.player.bingo.card) ? props.player.bingo : null);
 const claim = ref(null); // { pending } | { ok, message }
 
 function join() {
@@ -27,7 +29,8 @@ const off = props.bus.on((message) => {
       joinError.value = message.message;
       return;
     }
-    joined.value = { key: message.key, label: message.label, round: message.round };
+    if (!isCard(message.card)) return;
+    joined.value = { card: message.card, label: message.label, round: message.round };
     emit('player', { bingo: joined.value, bingoText: joinText.value.trim() });
   } else if (message.type === 'claimResult') {
     claim.value = { ok: message.ok, message: message.message };
@@ -46,11 +49,11 @@ watch(() => props.state.round, (round) => {
 // Rejoin after a refresh so the host knows this phone.
 if (joined.value && props.player.bingoText) props.send({ type: 'join', text: props.player.bingoText });
 
-const card = computed(() => (joined.value ? makeCard(props.state.round, joined.value.key) : null));
+const card = computed(() => joined.value?.card ?? null);
 const calledSet = computed(() => new Set(props.state.called ?? []));
 const last = computed(() => (props.state.called ?? []).slice(-1)[0] ?? null);
 
-const MARKS_KEY = computed(() => `oracle-bingo-marks:${props.state.round}:${joined.value?.key}`);
+const MARKS_KEY = computed(() => `oracle-bingo-marks:${props.state.round}:${props.player.id}`);
 const marks = ref(new Set());
 const autoMark = ref(props.player.bingoAuto ?? true);
 watch(MARKS_KEY, (key) => { marks.value = new Set(loadSaved(key, [])); }, { immediate: true });

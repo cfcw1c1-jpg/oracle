@@ -134,7 +134,8 @@ host?.on('join', (message) => {
     return;
   }
   game.players[message.from] = { key: found.key, label: found.label };
-  host.reply(message.from, { type: 'joined', ok: true, key: found.key, label: found.label, round: game.round });
+  // The card itself, not the Member ID: replies reach every phone on the link.
+  host.reply(message.from, { type: 'joined', ok: true, card: makeCard(game.round, found.key), label: found.label, round: game.round });
 });
 host?.on('claim', (message) => {
   const player = game.players[message.from];
@@ -165,13 +166,14 @@ function checkByHand() {
 }
 
 // Printable cards for the activity's attendees, for this game only.
+const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 function printCards() {
   const list = people.value.length ? people.value : [];
   if (!list.length) return;
   const card = (person) => {
     const grid = makeCard(game.round, person.memberId || person.key);
     const cells = [0, 1, 2, 3, 4].map((row) => `<tr>${grid.map((column) => `<td>${column[row] === 0 ? '★' : column[row]}</td>`).join('')}</tr>`).join('');
-    return `<div class="card"><div class="who">${person.label}<small>${person.memberId ?? ''}</small></div><table><tr>${LETTERS.map((letter) => `<th>${letter}</th>`).join('')}</tr>${cells}</table></div>`;
+    return `<div class="card"><div class="who">${escapeHtml(person.label)}<small>${escapeHtml(person.memberId)}</small></div><table><tr>${LETTERS.map((letter) => `<th>${letter}</th>`).join('')}</tr>${cells}</table></div>`;
   };
   const page = window.open('', '_blank');
   if (!page) return;
