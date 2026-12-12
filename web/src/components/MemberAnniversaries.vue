@@ -9,7 +9,7 @@ import { buildCouples, ordinal, yearsMarried } from '@/lib/anniversaries';
 import { buildAreaOptions, loadAssignedAreaNames, matchesArea } from '@/lib/areas';
 import { renderAnniversaryImages } from '@/lib/birthdayImage';
 import { downloadBlob, exportCsv, fetchAllRows } from '@/lib/data';
-import { memberRoleLabel, STATUS_OPTIONS } from '@/lib/members';
+import { memberRoleLabel } from '@/lib/members';
 
 // Wedding anniversaries worked out from the Church Wedding Date saved on
 // Oracle's own members ("WeddingDate"), so no OGD sign-in is needed. When
@@ -23,7 +23,7 @@ const members = ref([]);
 const assignedAreaNames = ref([]);
 const loadState = reactive({ status: 'loading', message: '' });
 const search = ref('');
-const filters = ref({ area: 'All', status: 'Active' });
+const filters = ref({ area: 'All' });
 let isActive = true;
 
 function manilaYear() {
@@ -47,8 +47,9 @@ function toggleMonth(value) {
 }
 
 const statusOf = (member) => member.Status || 'Active';
-// A couple shows when either spouse fits the filter.
-const coupleStatus = (couple) => [...new Set(couple.members.map(statusOf))].join(' / ');
+// Only Active members are greeted: Inactive, Deceased and other statuses are
+// left out before couples are formed, so a couple shows only its active spouse(s).
+const isActiveMember = (member) => statusOf(member) === 'Active';
 const coupleArea = (couple) => [...new Set(couple.members.map((member) => member.AreaName).filter(Boolean))].join(' / ');
 const coupleHousehold = (couple) => couple.members.map((member) => member.NameOfHouseholdHead).find(Boolean) || '';
 const coupleContact = (couple) => couple.members.map((member) => member.MobileNo || member.Phone || member.Email).find(Boolean) || '';
@@ -60,9 +61,10 @@ const areaOptions = computed(() => buildAreaOptions(assignedAreaNames.value, mem
 const datedCount = computed(() => members.value.filter((member) => member.WeddingDate).length);
 
 const celebrants = computed(() => {
-  const { area, status } = filters.value;
+  const { area } = filters.value;
+  // A couple shows when either spouse is in the chosen area.
   return couples.value.filter((couple) => selectedMonths.value.includes(couple.wedding.month)
-    && couple.members.some((member) => matchesArea(area, member.AreaName) && (status === 'All' || statusOf(member) === status)));
+    && couple.members.some((member) => matchesArea(area, member.AreaName)));
 });
 
 const visibleCelebrants = computed(() => {
@@ -85,7 +87,6 @@ const columns = [
   { key: 'area', label: 'Area', value: coupleArea },
   { key: 'household', label: 'Household Head', value: coupleHousehold },
   { key: 'contact', label: 'Contact', value: coupleContact },
-  { key: 'status', label: 'Status', value: coupleStatus },
 ];
 
 const EXPORT_COLUMNS = [
@@ -99,7 +100,6 @@ const EXPORT_COLUMNS = [
   { key: 'household', label: 'Household Head', value: coupleHousehold },
   { key: 'MobileNo', label: 'Mobile', value: (couple) => couple.members.map((member) => member.MobileNo).filter(Boolean).join(' / ') },
   { key: 'Email', label: 'Email', value: (couple) => couple.members.map((member) => member.Email).filter(Boolean).join(' / ') },
-  { key: 'status', label: 'Status', value: coupleStatus },
 ];
 
 function handleExport() {
@@ -158,7 +158,7 @@ async function load() {
       loadAssignedAreaNames(),
     ]);
     if (!isActive) return;
-    members.value = rows;
+    members.value = rows.filter(isActiveMember);
     assignedAreaNames.value = areaNames;
     Object.assign(loadState, { status: 'success', message: '' });
   } catch (error) {
@@ -177,7 +177,7 @@ onBeforeUnmount(() => {
     <div class="card-pad section-head">
       <div>
         <h2 class="section-title">Wedding Anniversaries in {{ monthNames }} ({{ celebrants.length }})</h2>
-        <p class="muted small sub">From the Church Wedding Date saved on each member in Oracle. Spouses who are both members are listed once. No OGD sign-in needed.</p>
+        <p class="muted small sub">From the Church Wedding Date saved on each member in Oracle. Active members only; spouses who are both members are listed once. No OGD sign-in needed.</p>
       </div>
       <div class="row actions">
         <button class="btn btn-sm" :disabled="!visibleCelebrants.length" @click="openImages"><Image :size="14" />Greeting Image</button>
@@ -203,17 +203,10 @@ onBeforeUnmount(() => {
             <option v-for="option in areaOptions" :key="option" :value="option">{{ option }}</option>
           </select>
         </label>
-        <label class="field">
-          <span class="field-label">Status</span>
-          <select v-model="filters.status" class="select" aria-label="Status">
-            <option value="All">All</option>
-            <option v-for="option in STATUS_OPTIONS" :key="option" :value="option">{{ option }}</option>
-          </select>
-        </label>
         <div class="search"><SearchInput v-model="search" placeholder="Search name, ID, area or household..." /></div>
       </div>
       <p class="card-pad muted small missing">
-        {{ datedCount }} of {{ members.length }} members have a Church Wedding Date saved; only they can appear here. Add it from Members (Edit) or sync Members from OGD.
+        {{ datedCount }} of {{ members.length }} active members have a Church Wedding Date saved; only they can appear here. Add it from Members (Edit) or sync Members from OGD.
       </p>
       <DataTable :columns="columns" :rows="visibleCelebrants" row-key="key" :initial-sort="{ key: 'day', ascending: true }" :empty-text="celebrants.length ? 'No couples match your search.' : `No wedding anniversaries in ${monthNames}.`">
         <template #cell-day="{ row }"><span class="nowrap strong">{{ anniversaryLabel(row) }}</span><p class="muted tiny">{{ row.WeddingDate }}</p></template>

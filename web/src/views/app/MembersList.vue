@@ -1,20 +1,22 @@
 <script setup>
-import { CircleX, Download, Flower2, HandHeart, Pencil, Plus, Shield, UserCheck, UserMinus, Users, X } from 'lucide-vue-next';
+import { CircleX, Download, Flower2, HandHeart, Pencil, Plus, QrCode, Shield, UserCheck, UserMinus, Users, X } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import AppModal from '@/components/AppModal.vue';
 import DataTable from '@/components/DataTable.vue';
 import LoadingBlock from '@/components/LoadingBlock.vue';
 import MemberForm from '@/components/MemberForm.vue';
+import MemberQrModal from '@/components/MemberQrModal.vue';
 import PageHead from '@/components/PageHead.vue';
 import SearchInput from '@/components/SearchInput.vue';
 import { useRouteSearch } from '@/composables/useRouteSearch';
 import StatCard from '@/components/StatCard.vue';
 import { buildAreaOptions, loadAssignedAreaNames, matchesArea } from '@/lib/areas';
 import { exportCsv, fetchAllRows, showAlert } from '@/lib/data';
+import { downloadMemberQrZip } from '@/lib/memberQr';
 import { isNetworkError, isOnline } from '@/lib/offline';
 import { applyWaitingMemberChanges, membersSavedOffline, queueMemberUpdate, saveMembersOffline } from '@/lib/offlineMembers';
 import { parseTrainingName, TRAINING_COLUMNS } from '@/lib/formation';
-import { buildSuggestions, formatBirthday, formFromMember, MEMBER_COLUMNS, memberInitials, memberRoleLabel, payloadFromForm, ROLE_OPTION_CODES, STATUS_OPTIONS, STATUS_TONE } from '@/lib/members';
+import { buildHouseholdOptions, buildSuggestions, formatBirthday, formFromMember, householdKey, matchesHousehold, MEMBER_COLUMNS, memberInitials, memberRoleLabel, payloadFromForm, ROLE_OPTION_CODES, STATUS_OPTIONS, STATUS_TONE } from '@/lib/members';
 import { supabase } from '@/lib/supabase';
 
 const props = defineProps({ roleName: { type: String, default: null } });
@@ -34,7 +36,7 @@ const showingSavedList = ref(false);
 const search = ref('');
 useRouteSearch(search);
 const assignedAreaNames = ref([]);
-const filters = ref({ role: 'All', area: 'All', status: 'All' });
+const filters = ref({ role: 'All', area: 'All', household: 'All', status: 'All' });
 const selectedIds = ref(new Set());
 const busyId = ref(null);
 const editForm = ref(null);
@@ -48,16 +50,27 @@ const suggestions = computed(() => buildSuggestions(members.value));
 const roleOptions = computed(() => ['All', ...[...new Set(members.value.map((member) => (member.PastoralService || 'MEMBER').trim()))].sort()]);
 const areaOptions = computed(() => buildAreaOptions(assignedAreaNames.value, members.value.map((member) => member.AreaName)));
 
+const householdOptions = computed(() => buildHouseholdOptions(members.value));
+
+// Clicking a Household Head in the table shows that household; clicking it
+// again (while it is the filter) shows everyone.
+function filterByHousehold(name) {
+  const key = householdKey(name);
+  if (!key) return;
+  filters.value = { ...filters.value, household: filters.value.household === key ? 'All' : key };
+}
+
 // Members matching the search and every filter except Status, so the status
 // cards show the breakdown of what the other filters leave.
 const membersBeforeStatus = computed(() => {
   const query = search.value.trim().toLowerCase();
-  const { role, area } = filters.value;
+  const { role, area, household } = filters.value;
   return members.value.filter((member) => {
     const haystack = [member.Firstname, member.Lastname, member.MemberIDNo, member.Email, member.MobileNo, member.Phone, member.SpouseName].filter(Boolean).join(' ').toLowerCase();
     return (!query || haystack.includes(query))
       && (role === 'All' || (member.PastoralService || 'MEMBER').trim() === role)
-      && matchesArea(area, member.AreaName);
+      && matchesArea(area, member.AreaName)
+      && matchesHousehold(household, member);
   });
 });
 
@@ -102,7 +115,7 @@ const columns = [
   { key: 'status', label: 'Status', value: statusOf },
   { key: 'role', label: 'Role', value: (member) => memberRoleLabel(member.PastoralService) },
   { key: 'AreaName', label: 'Area' },
-  { key: 'edit', label: 'Edit', action: true },
+  { key: 'edit', label: 'Actions', action: true },
 ];
 
 // Exports the members on screen (search, filters and status card applied),
@@ -118,6 +131,25 @@ const exportRows = computed(() => (selectedIds.value.size ? filteredMembers.valu
 function handleExport() {
   if (!exportRows.value.length) return;
   exportCsv(`directory-${new Date().toISOString().slice(0, 10)}`, EXPORT_COLUMNS, exportRows.value);
+}
+
+// The member whose QR code is open, and the bulk QR download's progress.
+const qrMember = ref(null);
+const qrProgress = ref('');
+
+// A zip of QR codes for the same members Export would include.
+async function handleQrDownload() {
+  if (!exportRows.value.length || qrProgress.value) return;
+  qrProgress.value = '0%';
+  try {
+    await downloadMemberQrZip(exportRows.value, `member-qr-codes-${new Date().toISOString().slice(0, 10)}.zip`, (done, total) => {
+      qrProgress.value = `${Math.round((done / total) * 100)}%`;
+    });
+  } catch (error) {
+    showAlert('Error Making QR Codes', error.message);
+  } finally {
+    qrProgress.value = '';
+  }
 }
 
 function patchMember(memberId, changes) {
@@ -349,6 +381,7 @@ onBeforeUnmount(() => {
         <button class="x" aria-label="Clear selection" @click="selectedIds = new Set()"><CircleX :size="14" /></button>
       </span>
       <button class="btn" :disabled="!exportRows.length" @click="handleExport"><Download :size="14" />Export{{ selectedIds.size ? ` (${exportRows.length})` : '' }}</button>
+      <button class="btn" :disabled="!exportRows.length || !!qrProgress" :title="selectedIds.size ? 'QR codes of the selected members, as a zip of PNGs' : 'QR codes of every member listed, as a zip of PNGs'" @click="handleQrDownload"><QrCode :size="14" />{{ qrProgress ? `Making QR Codes… ${qrProgress}` : `QR Codes${selectedIds.size ? ` (${exportRows.length})` : ''}` }}</button>
       <button class="btn btn-primary" @click="openAssign"><Plus :size="14" />Assign to Talks</button>
     </PageHead>
 
@@ -372,6 +405,7 @@ onBeforeUnmount(() => {
       <SearchInput v-model="search" placeholder="Search name or ID..." class="grow" />
       <select v-model="filters.role" class="select filter" aria-label="Role"><option v-for="role in roleOptions" :key="role" :value="role">{{ role === 'All' ? 'Role: All' : memberRoleLabel(role) }}</option></select>
       <select v-model="filters.area" class="select filter" aria-label="Area"><option v-for="area in areaOptions" :key="area" :value="area">{{ area === 'All' ? 'Area: All' : area }}</option></select>
+      <select v-model="filters.household" class="select filter household-filter" aria-label="Household Head"><option value="All">Household Head: All</option><option v-for="option in householdOptions" :key="option.key" :value="option.key">{{ option.label }} ({{ option.count }})</option></select>
       <select v-model="filters.status" class="select filter" aria-label="Status"><option value="All">Status: All</option><option v-for="status in STATUS_OPTIONS" :key="status">{{ status }}</option></select>
       <label class="check"><input type="checkbox" :checked="allSelected" @change="toggleAll" />Select all</label>
     </div>
@@ -385,7 +419,10 @@ onBeforeUnmount(() => {
             <div class="grow"><p class="strong clamp">{{ row.Lastname }}, {{ row.Firstname }}</p><p class="muted small">ID: {{ row.MemberIDNo }}<span v-if="row.waitingSync" class="pill warning waiting">Waiting to sync</span></p></div>
           </div>
         </template>
-        <template #cell-NameOfHouseholdHead="{ value }">{{ value || 'N/A' }}</template>
+        <template #cell-NameOfHouseholdHead="{ value }">
+          <button v-if="value && value.trim()" class="link-btn" :class="{ on: filters.household === householdKey(value) }" :title="filters.household === householdKey(value) ? 'Show all households' : `Show everyone under ${value.trim()}`" @click="filterByHousehold(value)">{{ value }}</button>
+          <span v-else>N/A</span>
+        </template>
         <template #cell-contact="{ row }">
           <p v-if="row.MobileNo || row.Phone">{{ row.MobileNo || row.Phone }}</p>
           <p v-if="row.Email" class="muted small">{{ row.Email }}</p>
@@ -407,9 +444,16 @@ onBeforeUnmount(() => {
           </select>
         </template>
         <template #cell-AreaName="{ value }"><span class="pill accent">{{ value || 'No Area' }}</span></template>
-        <template #cell-edit="{ row }"><button class="icon-btn" :aria-label="`Edit ${row.Firstname} ${row.Lastname}`" @click="openEdit(row)"><Pencil :size="16" /></button></template>
+        <template #cell-edit="{ row }">
+          <div class="row">
+            <button class="icon-btn" :aria-label="`QR code of ${row.Firstname} ${row.Lastname}`" title="QR code" @click="qrMember = row"><QrCode :size="16" /></button>
+            <button class="icon-btn" :aria-label="`Edit ${row.Firstname} ${row.Lastname}`" @click="openEdit(row)"><Pencil :size="16" /></button>
+          </div>
+        </template>
       </DataTable>
     </section>
+
+    <MemberQrModal v-if="qrMember" :member="qrMember" @close="qrMember = null" />
 
     <AppModal v-if="editForm" title="Edit Member" :width="680" :locked="isSavingEdit" @close="editForm = null">
       <MemberForm :form="editForm" id-locked :areas="suggestions.areas" :households="suggestions.households" />
@@ -463,6 +507,7 @@ onBeforeUnmount(() => {
 @media (max-width: 1100px) { .status-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .status-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
 .filter { width: auto; max-width: 180px; }
+.household-filter { max-width: 240px; }
 .who { min-width: 180px; }
 .tick { width: 16px; height: 16px; accent-color: var(--primary); }
 .pill-select { border: 0; appearance: auto; cursor: pointer; max-width: 170px; }

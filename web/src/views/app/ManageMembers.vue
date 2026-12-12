@@ -1,20 +1,23 @@
 <script setup>
-import { Download, Pencil, Plus, Trash2 } from 'lucide-vue-next';
+import { Download, Pencil, Plus, QrCode, Trash2 } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import AppModal from '@/components/AppModal.vue';
 import DataTable from '@/components/DataTable.vue';
 import LoadingBlock from '@/components/LoadingBlock.vue';
 import MemberForm from '@/components/MemberForm.vue';
+import MemberQrModal from '@/components/MemberQrModal.vue';
 import PageHead from '@/components/PageHead.vue';
 import SearchInput from '@/components/SearchInput.vue';
 import { useRouteSearch } from '@/composables/useRouteSearch';
 import { confirmAction, exportCsv, fetchAllRows, showAlert } from '@/lib/data';
 import { isNetworkError, isOnline } from '@/lib/offline';
 import { applyWaitingMemberChanges, membersSavedOffline, queueMemberInsert, queueMemberUpdate, saveMembersOffline } from '@/lib/offlineMembers';
-import { buildSuggestions, formatBirthday, formFromMember, MEMBER_COLUMNS, memberInitials, memberRoleLabel, payloadFromForm, STATUS_TONE } from '@/lib/members';
+import { buildHouseholdOptions, buildSuggestions, formatBirthday, formFromMember, householdKey, matchesHousehold, MEMBER_COLUMNS, memberInitials, memberRoleLabel, payloadFromForm, STATUS_TONE } from '@/lib/members';
 import { supabase } from '@/lib/supabase';
 
 const members = ref([]);
+// The member whose QR code is open.
+const qrMember = ref(null);
 const isLoading = ref(true);
 const search = ref('');
 useRouteSearch(search);
@@ -25,10 +28,21 @@ const deletingId = ref(null);
 
 const suggestions = computed(() => buildSuggestions(members.value));
 
+const household = ref('All');
+const householdOptions = computed(() => buildHouseholdOptions(members.value));
+
+// Clicking a Household Head in the table shows that household; clicking it
+// again (while it is the filter) shows everyone.
+function filterByHousehold(name) {
+  const key = householdKey(name);
+  if (key) household.value = household.value === key ? 'All' : key;
+}
+
 const filtered = computed(() => {
   const query = search.value.trim().toLowerCase();
-  if (!query) return members.value;
-  return members.value.filter((member) => [member.Firstname, member.Lastname, member.MemberIDNo, member.AreaName, member.Email, member.MobileNo, member.Phone, member.SpouseName, memberRoleLabel(member.PastoralService || 'MEMBER')].filter(Boolean).join(' ').toLowerCase().includes(query));
+  const inHousehold = members.value.filter((member) => matchesHousehold(household.value, member));
+  if (!query) return inHousehold;
+  return inHousehold.filter((member) => [member.Firstname, member.Lastname, member.MemberIDNo, member.AreaName, member.Email, member.MobileNo, member.Phone, member.SpouseName, memberRoleLabel(member.PastoralService || 'MEMBER')].filter(Boolean).join(' ').toLowerCase().includes(query));
 });
 
 const columns = [
@@ -199,16 +213,22 @@ onBeforeUnmount(() => {
       <button class="btn btn-primary" @click="openCreate"><Plus :size="14" />Add Member</button>
     </PageHead>
     <p v-if="showingSavedList" class="offline-note" role="status"><strong>You're offline.</strong> Showing the list saved on this device. Adds and edits are saved here and sync when the connection returns; deleting needs internet.</p>
-    <SearchInput v-model="search" placeholder="Search name, ID, Area, or Pastoral Service..." />
+    <div class="row row-wrap">
+      <SearchInput v-model="search" placeholder="Search name, ID, Area, or Pastoral Service..." class="grow" />
+      <select v-model="household" class="select household-filter" aria-label="Household Head"><option value="All">Household Head: All</option><option v-for="option in householdOptions" :key="option.key" :value="option.key">{{ option.label }} ({{ option.count }})</option></select>
+    </div>
     <section class="card">
-      <DataTable :columns="columns" :rows="filtered" row-key="MemberIDNo" :initial-sort="{ key: 'name', ascending: true }" :empty-text="search ? 'No members matched your search.' : 'No members found.'">
+      <DataTable :columns="columns" :rows="filtered" row-key="MemberIDNo" :initial-sort="{ key: 'name', ascending: true }" :empty-text="search || household !== 'All' ? 'No members matched your search and filter.' : 'No members found.'">
         <template #cell-name="{ row }">
           <div class="row who">
             <span class="avatar">{{ memberInitials(row) }}</span>
             <div class="grow"><p class="strong clamp">{{ row.Lastname }}, {{ row.Firstname }}</p><p class="muted small">ID: {{ row.MemberIDNo }}<span v-if="row.waitingSync" class="pill warning waiting">Waiting to sync</span></p></div>
           </div>
         </template>
-        <template #cell-NameOfHouseholdHead="{ value }">{{ value || 'N/A' }}</template>
+        <template #cell-NameOfHouseholdHead="{ value }">
+          <button v-if="value && value.trim()" class="link-btn" :class="{ on: household === householdKey(value) }" :title="household === householdKey(value) ? 'Show all households' : `Show everyone under ${value.trim()}`" @click="filterByHousehold(value)">{{ value }}</button>
+          <span v-else>N/A</span>
+        </template>
         <template #cell-contact="{ row }">
           <p v-if="row.MobileNo || row.Phone">{{ row.MobileNo || row.Phone }}</p>
           <p v-if="row.Email" class="muted small">{{ row.Email }}</p>
@@ -224,12 +244,15 @@ onBeforeUnmount(() => {
         <template #cell-actions="{ row }">
           <span v-if="deletingId === row.MemberIDNo" class="spinner sm" />
           <div v-else class="row">
+            <button class="icon-btn" :aria-label="`QR code of ${row.Firstname} ${row.Lastname}`" title="QR code" @click="qrMember = row"><QrCode :size="16" /></button>
             <button class="icon-btn" :aria-label="`Edit ${row.Firstname} ${row.Lastname}`" @click="openEdit(row)"><Pencil :size="16" /></button>
             <button class="icon-btn" :aria-label="`Delete ${row.Firstname} ${row.Lastname}`" @click="remove(row)"><Trash2 :size="16" /></button>
           </div>
         </template>
       </DataTable>
     </section>
+
+    <MemberQrModal v-if="qrMember" :member="qrMember" @close="qrMember = null" />
 
     <AppModal v-if="form" :title="mode === 'create' ? 'Add New Member' : 'Edit Member'" :width="680" :locked="isSaving" @close="form = null">
       <MemberForm :form="form" :id-locked="mode === 'edit'" :areas="suggestions.areas" :households="suggestions.households" />
@@ -245,4 +268,5 @@ onBeforeUnmount(() => {
 .offline-note { margin: 0 0 14px; padding: 10px 14px; border-radius: var(--radius-md, 10px); background: color-mix(in srgb, #f59e0b 16%, transparent); font-size: 13px; }
 .waiting { margin-left: 6px; font-size: 10px; }
 .who { min-width: 180px; }
+.household-filter { width: auto; max-width: 240px; }
 </style>

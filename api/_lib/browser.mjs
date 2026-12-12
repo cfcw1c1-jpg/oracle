@@ -17,6 +17,13 @@ import { chromium } from 'playwright-core';
 // no other browser of this instance is in use, leftovers are cleared first.
 // A browser launched longer ago than any request may run (maxDuration 300s)
 // belongs to a request that was cut off, so it no longer counts as in use.
+//
+// A crashing Chromium also writes a core dump (core.chromium.<pid>) into
+// /tmp. A few of them fill the 512 MB /tmp, after which every later browser
+// on that instance dies at once ("Target page, context or browser has been
+// closed"), writing yet another dump. Dumps are never in use, so they are
+// removed before every launch and after every crash, even while another
+// browser is running.
 
 const EXTRA_ARGS = ['--disk-cache-size=1', '--media-cache-size=1', '--disable-gpu-shader-disk-cache'];
 const PROFILE_PREFIX = 'playwright_chromiumdev_profile-';
@@ -58,7 +65,32 @@ function removeLeftoverProfiles() {
   return removed;
 }
 
+const CORE_DUMP_PATTERN = /^core(\.|$)/;
+
+function removeCoreDumps() {
+  if (!process.env.VERCEL) return;
+  let removed = 0;
+  let freed = 0;
+  try {
+    for (const name of readdirSync(tmpdir())) {
+      if (!CORE_DUMP_PATTERN.test(name)) continue;
+      const path = join(tmpdir(), name);
+      try {
+        freed += statSync(path).size;
+        rmSync(path, { force: true });
+        removed += 1;
+      } catch {
+        // Already gone.
+      }
+    }
+  } catch (error) {
+    console.error('[ogd] could not clear core dumps:', error.message);
+  }
+  if (removed) console.log(`[ogd] removed ${removed} Chromium core dump(s) from /tmp, freeing ${mb(freed)}`);
+}
+
 function clearLeftovers(executablePath) {
+  removeCoreDumps();
   const now = Date.now();
   for (const [browser, launchedAt] of openBrowsers) if (now - launchedAt > BROWSER_MAX_AGE_MS) openBrowsers.delete(browser);
   if (openBrowsers.size > 0 || process.platform !== 'linux') return;
@@ -76,6 +108,7 @@ function clearLeftovers(executablePath) {
 export function recoverFromCrash() {
   const executablePath = process.env.OGD_CHROMIUM_PATH;
   if (executablePath) return;
+  removeCoreDumps();
   chromiumBinary.executablePath().then(clearLeftovers).catch(() => null);
 }
 

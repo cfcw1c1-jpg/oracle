@@ -2,6 +2,7 @@ import { createAdminClient, fetchAllRows, HttpError, route } from './_lib/access
 import { attendeeKey, eventEndsAt, memberName, newAttendees } from './_lib/activities.mjs';
 import { normalizeText } from './_lib/ogdActivities.mjs';
 import { scanKeyKind } from './_lib/secrets.mjs';
+import { ogdEventInfo, ogdEventParams, ogdScan, ogdSignIn } from './_lib/ogdAttendance.mjs';
 
 // Two public ways to record attendance for one activity, no sign-in:
 //
@@ -15,6 +16,10 @@ import { scanKeyKind } from './_lib/secrets.mjs';
 // alone cannot open the scanner.
 //
 // The token is a random UUID, so a link only reaches its own activity.
+//
+// OGD attendance (/ogd-attendance?m=CFC&e=...): the same m and e as an OGD
+// attendance link; scans and sign-ins go straight to that OGD event
+// (_lib/ogdAttendance.mjs). Requests carry ogd=1 (GET) or ogd: true (POST).
 
 const TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_IDS_PER_REQUEST = 50;
@@ -101,8 +106,17 @@ async function addAttendees(db, row, newcomers) {
 
 const cleanId = (value) => String(value ?? '').trim().toUpperCase().slice(0, 40);
 
+async function findMemberRole(db, id) {
+  const memberId = cleanId(id);
+  if (!memberId) return null;
+  const { data, error } = await db.from('members').select('MemberIDNo, Lastname, Firstname, AreaName, PastoralService').eq('MemberIDNo', memberId).maybeSingle();
+  if (error) throw error;
+  return data ? { memberId: data.MemberIDNo, name: memberName(data), role: data.PastoralService || null, area: data.AreaName || null } : null;
+}
+
 export const GET = route(async (request) => {
   const params = new URL(request.url).searchParams;
+  if (params.get('ogd') === '1') return { event: await ogdEventInfo(ogdEventParams(params.get('m'), params.get('e'))) };
   const db = createAdminClient();
   const row = await findActivity(db, params.get('token'));
   if (params.has('key')) {
@@ -158,6 +172,19 @@ async function recordScans(db, body) {
 export const POST = route(async (request) => {
   const body = await request.json().catch(() => null);
   if (!body) throw new HttpError(400, 'Invalid request.');
+  if (body.ogd === true) {
+    const event = ogdEventParams(body.m, body.e);
+    if (body.password !== undefined) return ogdSignIn(event, body.memberId, body.password);
+    const result = await ogdScan(event, body.code);
+    // Once OGD recognises the ID, Oracle's members list gives the member's
+    // name and position (Pastoral Service) to show on the scanner.
+    const recognised = result.status === 'added' || result.status === 'already';
+    const [info, member] = await Promise.all([
+      ogdEventInfo(event).catch(() => null),
+      recognised ? findMemberRole(createAdminClient(), result.idno).catch(() => null) : null,
+    ]);
+    return { ...result, member, attendeeCount: info?.attendeeCount ?? null };
+  }
   const db = createAdminClient();
   if (body.key !== undefined) return recordScans(db, body);
 

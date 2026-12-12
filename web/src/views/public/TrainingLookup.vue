@@ -1,9 +1,11 @@
 <script setup>
-import { ArrowLeft, CheckCircle2, Fingerprint, User, Wrench } from 'lucide-vue-next';
+import { ArrowLeft, CheckCircle2, Download, Fingerprint, User, Wrench } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 import PrivacyConsentGate from '@/components/PrivacyConsentGate.vue';
 import PublicShell from '@/components/PublicShell.vue';
 import { parseTrainingName, TRAINING_COLUMNS } from '@/lib/formation';
+import { memberQrCaption, memberQrFileName, memberQrValue } from '@/lib/memberQr';
+import { qrPng, qrSvg } from '@/lib/qr';
 import { supabase } from '@/lib/supabase';
 
 const MODULE_GROUPS = [...new Set(TRAINING_COLUMNS.map((column) => column.group))].filter((group) => group !== 'Structural Status');
@@ -16,6 +18,19 @@ const member = ref(null);
 const historyError = ref('');
 const pfoRow = ref(null);
 const clpRows = ref([]);
+
+// The member's own QR code: it holds only their Member ID.
+const qr = computed(() => (member.value && memberQrValue(member.value) ? qrSvg(memberQrValue(member.value)) : ''));
+
+async function downloadQr() {
+  const blob = await qrPng(memberQrValue(member.value), memberQrCaption(member.value));
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = memberQrFileName(member.value);
+  link.click();
+  URL.revokeObjectURL(url);
+}
 
 const isDone = (column) => pfoRow.value?.[column.id] === 'Y' || pfoRow.value?.[column.id] === 'y';
 const completed = computed(() => (pfoRow.value ? TRAINING_COLUMNS.filter(isDone) : []));
@@ -88,6 +103,15 @@ function reset() {
           <div><p class="strong">{{ member.Lastname }}, {{ member.Firstname }}</p><p class="muted small">Member ID: {{ member.MemberIDNo }}</p></div>
         </div>
 
+        <div v-if="qr" class="qr-card">
+          <div class="qr" role="img" :aria-label="`QR code for Member ID ${member.MemberIDNo}`" v-html="qr" />
+          <div class="qr-info">
+            <p class="strong">My Member QR Code</p>
+            <p class="muted small">Scanning it gives your Member ID. Show it at activities to be marked present, or save it to your phone.</p>
+            <button class="btn btn-sm" @click="downloadQr"><Download :size="14" />Save QR Code</button>
+          </div>
+        </div>
+
         <h2 class="card-title">Completion by Module</h2>
         <div v-for="module in moduleCompletion" :key="module.group" class="module">
           <div class="row row-between small"><span class="clamp">{{ module.group }}</span><span class="nowrap">{{ module.percent }}% ({{ module.done }}/{{ module.total }})</span></div>
@@ -123,5 +147,9 @@ function reset() {
 .fill.full { background: var(--success); }
 .done { padding: 3px 0; gap: 7px; }
 .done svg { color: var(--success); flex: none; }
+.qr-card { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-md, 10px); }
+.qr { width: 150px; height: 150px; flex: none; padding: 6px; background: #fff; border-radius: 10px; }
+.qr :deep(svg) { width: 100%; height: 100%; display: block; }
+.qr-info { flex: 1; min-width: 180px; display: grid; gap: 6px; justify-items: start; }
 .clp { padding: 8px 0; border-top: 1px solid var(--line); }
 </style>

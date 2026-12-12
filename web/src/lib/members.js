@@ -75,3 +75,40 @@ export function buildSuggestions(members) {
   const unique = (key) => [...new Set(members.map((member) => member[key]?.trim()).filter(Boolean))].sort();
   return { areas: unique('AreaName'), households: unique('NameOfHouseholdHead') };
 }
+
+// Household Head filter (Directory, Manage Members): every name entered as a
+// household head, compared ignoring case and spacing. The head's own record
+// counts as part of the household too, when its name ("First Last" or
+// "Last, First") matches.
+export const householdKey = (value) => String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+function householdKeysOf(member) {
+  const keys = new Set();
+  const head = householdKey(member.NameOfHouseholdHead);
+  if (head) keys.add(head);
+  const first = householdKey(member.Firstname);
+  const last = householdKey(member.Lastname);
+  if (first && last) {
+    keys.add(`${first} ${last}`);
+    keys.add(`${last}, ${first}`);
+    keys.add(`${last} ${first}`);
+  }
+  return keys;
+}
+
+/** [{ key, label, count }] for every household head, sorted by name. */
+export function buildHouseholdOptions(members) {
+  const names = new Map();
+  for (const member of members) {
+    const name = (member.NameOfHouseholdHead || '').trim().replace(/\s+/g, ' ');
+    if (name && !names.has(householdKey(name))) names.set(householdKey(name), name);
+  }
+  const counts = new Map([...names.keys()].map((key) => [key, 0]));
+  for (const member of members) {
+    for (const key of householdKeysOf(member)) if (counts.has(key)) counts.set(key, counts.get(key) + 1);
+  }
+  return [...names].map(([key, label]) => ({ key, label, count: counts.get(key) })).sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** household is 'All' or a key from buildHouseholdOptions. */
+export const matchesHousehold = (household, member) => household === 'All' || householdKeysOf(member).has(household);
